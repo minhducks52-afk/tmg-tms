@@ -53,6 +53,16 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - **Công nợ & thanh toán**: còn phải thu theo từng hóa đơn (số HĐ) và từng tháng, tách cước và chi hộ; lọc theo khách / tháng / trạng thái; biểu đồ; xuất Excel.
 - **Tổng quan**: chọn tháng bất kỳ; thêm số chi hộ, cước / chi hộ khách còn nợ và biểu đồ.
 
+## Nhập đơn container và xuất bảng kê gửi khách
+1. **Nhập đơn**: *Đơn hàng → Nhập nhanh container*. Chọn khách, VAT, xe / ngày / cảng / cước mặc định, rồi gõ hoặc **dán từ Excel** (Ctrl + V vào ô đầu tiên), mỗi dòng một container. Thứ tự cột: Số cont · Booking · Số xe · Ngày · Cont (20/40) · Xuất/Nhập/Rỗng · Cảng nâng · Đóng/rút hàng · Cảng hạ · Cước (chưa VAT) · Neo cont · Lưu bãi · Phí nâng · Số HĐ nâng · Phí hạ · Số HĐ hạ · Ghi chú. Dòng lỗi tô đỏ, dòng trùng (cùng cont, cùng ngày) tô vàng và bỏ qua.
+   Hoặc nhập từng đơn ở *Đơn hàng → Thêm mới* (form chia nhóm: Đơn hàng, Tuyến đường, Cước, Chi hộ).
+2. **Tự động**: đơn *Hoàn thành* có cước → **Doanh thu cước** (cước + neo cont + lưu bãi + phụ phí, gồm VAT). Phí nâng / hạ / cược → mục **Chi hộ** (kèm số HĐ của cảng). Sửa đơn thì doanh thu và chi hộ tự cập nhật.
+3. **Bảng kê**: *Đơn hàng → Bảng kê → Tạo bảng kê gửi khách*: chọn khách + tháng (có thể lọc theo booking). Đơn đã nằm trong bảng kê khác tự bỏ qua.
+4. **Xuất Excel**: bấm biểu tượng tải ở dòng bảng kê → file .xlsx 2 sheet **bảng kê** (cước, VAT, tổng tiền XHĐ) và **chi hộ** (phí nâng/hạ, số HĐ) theo mẫu TMG, có logo, công thức, vùng in A4 ngang; cột "Diễn giải xuất hóa đơn" nằm ngoài vùng in để copy khi xuất hóa đơn điện tử.
+5. Nhập **Số hóa đơn** vào bảng kê → các doanh thu / chi hộ của bảng kê mang số đó → theo dõi tại *Công nợ & thanh toán*.
+
+Thông tin in trên bảng kê lấy từ *Thiết lập công ty*: tên, địa chỉ, email, điện thoại, tài khoản nhận cước, **người thụ hưởng + tài khoản nhận chi hộ** (nếu khác), **logo**. Địa chỉ, MST của khách lấy từ danh mục *Khách hàng*.
+
 ## Nhập bảng tổng hợp tháng (Excel)
 Menu *Doanh thu & Chi phí → Nhập bảng tổng hợp tháng (Excel)* (chỉ Quản trị viên). Đọc file .xlsx dạng "BẢNG TỔNG HỢP THÁNG" (mỗi sheet một tháng), đọc ngay trên trình duyệt, không gửi file đi đâu.
 - Mỗi dòng container → **Đơn hàng** (Hoàn thành, kèm booking, loại cont, xuất/nhập/rỗng, phí nâng/hạ, số HĐ) + **Doanh thu cước** (gồm VAT, kèm số HĐ).
@@ -109,6 +119,9 @@ css/driver.css      giao diện app tài xế
 js/store.js         lưu trữ v2, nâng cấp dữ liệu, sao lưu, thùng rác, tính toán tài chính
 js/schema.js        định nghĩa toàn bộ module, menu, dữ liệu mẫu
 js/admin.js         giao diện quản trị
+js/import.js        đọc file Excel bảng tổng hợp tháng
+js/xlsx.js          ghi file Excel (.xlsx) không cần thư viện
+js/bangke.js        bảng kê + chi hộ gửi khách, đồng bộ đơn hàng -> doanh thu / chi hộ
 js/driver.js        app tài xế
 serve.ps1           máy chủ tĩnh để chạy thử
 ```

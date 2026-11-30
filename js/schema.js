@@ -18,7 +18,7 @@
   def('order', 'Đơn hàng', 'Đơn hàng', [
     f('code', 'Mã hệ thống', 'code', { prefix: 'DH' }),
     f('status', 'Trạng thái', 'select', { options: ['Khởi tạo', 'Sẵn sàng', 'Chờ tài xế xác nhận', 'Chờ nhận hàng', 'Đang vận chuyển', 'Hoàn thành', 'Hủy'], def: 'Khởi tạo', badge: true }),
-    f('order_no', 'Số đơn hàng', 'text', { required: true }),
+    f('order_no', 'Số container / số đơn', 'text', { required: true, hint: 'Vận tải container: ghi số container (VD: EISU8359506)' }),
     refCustomer({ required: true }),
     f('trailer_no', 'Số rơ moóc'),
     refVehicle(), refDriver(),
@@ -28,21 +28,35 @@
     f('drop_date', 'Ngày trả hàng', 'date'),
     f('goods_type', 'Hàng hóa', 'ref', { ref: 'goods_type', list: false }),
     f('weight', 'Khối lượng (kg)', 'num', { list: false }),
-    f('freight', 'Cước phí vận chuyển', 'money', { sum: true }),
-    f('extra_fee', 'Phụ phí', 'money', { list: false }),
+    f('freight', 'Cước vận chuyển (chưa VAT)', 'money', { sum: true }),
+    f('anchor_fee', 'Neo cont (chưa VAT)', 'money', { list: false }),
+    f('storage_fee', 'Lưu bãi (chưa VAT)', 'money', { list: false }),
+    f('extra_fee', 'Phụ phí khác (chưa VAT)', 'money', { list: false }),
     f('vat', 'VAT', 'select', { options: VAT, def: '8%', list: false }),
-    f('revenue', 'Doanh thu', 'money', { sum: true, readonly: true, calc: r => U.num(r.freight) + U.num(r.extra_fee) }),
-    // Thông tin container (dùng cho vận tải container / nhập từ bảng tổng hợp tháng)
+    f('revenue', 'Doanh thu (chưa VAT)', 'money', { sum: true, readonly: true, calc: r => U.num(r.freight) + U.num(r.anchor_fee) + U.num(r.storage_fee) + U.num(r.extra_fee) }),
+    // Thông tin container (dùng cho vận tải container / bảng kê khách hàng)
     f('booking', 'Booking / Bill', 'text', { list: false }),
     f('cont_size', 'Loại cont', 'select', { options: ["20'", "40'", "45'"], list: false }),
     f('move_type', 'Xuất / Nhập / Rỗng', 'select', { options: ['Xuất', 'Nhập', 'Rỗng', 'Nội địa'], list: false }),
     f('stuff_place', 'Địa điểm đóng / rút hàng', 'text', { list: false }),
     f('lift_fee', 'Phí nâng (chi hộ, gồm VAT)', 'money', { list: false }),
+    f('lift_inv', 'Số HĐ phí nâng', 'text', { list: false }),
     f('drop_fee', 'Phí hạ (chi hộ, gồm VAT)', 'money', { list: false }),
-    f('deposit', 'Tiền cược cont', 'money', { list: false }),
+    f('drop_inv', 'Số HĐ phí hạ', 'text', { list: false }),
+    f('deposit', 'Cược cont / chi hộ khác', 'money', { list: false }),
     f('invoice_ref', 'Số hóa đơn', 'text', { list: false }),
     f('note', 'Ghi chú', 'textarea', { list: false })
-  ], { icon: 'order', rowActions: ['toRevenue'] });
+  ], {
+    icon: 'order', rowActions: ['toRevenue'], headerActions: ['quickOrders'],
+    note: 'Đơn "Hoàn thành" có cước sẽ tự ghi doanh thu; phí nâng / hạ / cược tự vào mục Chi hộ. Cuối tháng vào Bảng kê → "Tạo bảng kê" → xuất Excel gửi khách.',
+    sections: [
+      ['Đơn hàng', ['code', 'status', 'order_no', 'customer_id', 'booking', 'cont_size', 'move_type', 'vehicle_id', 'driver_id', 'trailer_no', 'goods_type', 'weight']],
+      ['Tuyến đường & ngày', ['pickup_location', 'stuff_place', 'drop_location', 'pickup_date', 'drop_date']],
+      ['Cước vận chuyển (doanh thu, chưa VAT)', ['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue']],
+      ['Chi hộ (khách trả lại, gồm VAT)', ['lift_fee', 'lift_inv', 'drop_fee', 'drop_inv', 'deposit']],
+      ['Hóa đơn & ghi chú', ['invoice_ref', 'note']]
+    ]
+  });
 
   def('order_customer', 'Đơn đặt hàng', 'Đơn hàng', [
     f('code', 'Mã đặt hàng', 'code', { prefix: 'DDH' }), refCustomer({ required: true }),
@@ -61,8 +75,12 @@
     f('invoice_no', 'Số hóa đơn'), f('invoice_date', 'Ngày cấp hóa đơn', 'date'),
     f('pay_status', 'Trạng thái TT', 'select', { options: ['Chưa thanh toán', 'Đã thanh toán', 'Thanh toán chưa đủ'], def: 'Chưa thanh toán', badge: true }),
     f('paid', 'Đã thu', 'money', { sum: true, readonly: true, virtual: r => Store.all('receipt_voucher').filter(x => x.invoice_id === r.id).reduce((s, x) => s + U.num(x.amount), 0) }),
-    f('remain', 'Còn phải thu', 'money', { sum: true, readonly: true, virtual: r => Math.max(0, U.num(r.total) - Store.all('receipt_voucher').filter(x => x.invoice_id === r.id).reduce((s, x) => s + U.num(x.amount), 0)) })
-  ], { headerActions: ['buildInvoice'] });
+    f('remain', 'Còn phải thu', 'money', { sum: true, readonly: true, virtual: r => Math.max(0, U.num(r.total) - Store.all('receipt_voucher').filter(x => x.invoice_id === r.id).reduce((s, x) => s + U.num(x.amount), 0)) }),
+    f('booking', 'Booking', 'text', { list: false }),
+    f('conts', 'Số cont', 'num', { readonly: true, virtual: r => (r.order_ids || []).length || '' }),
+    f('chiho', 'Chi hộ kèm theo', 'money', { sum: true, readonly: true, virtual: r => global.TMG_BK ? global.TMG_BK.chihoOf(r) : '' }),
+    f('note', 'Ghi chú', 'textarea', { list: false })
+  ], { headerActions: ['buildInvoice'], rowActions: ['bkExcel', 'bkView'], note: 'Bảng kê cước + bảng chi hộ gửi khách. Bấm biểu tượng Excel ở mỗi dòng để tải file (2 sheet: bảng kê, chi hộ) đúng mẫu TMG. Nhập Số hóa đơn thì các đơn trong bảng kê tự mang số hóa đơn đó (theo dõi công nợ theo hóa đơn).' });
 
   def('document', 'Chứng từ', 'Đơn hàng', [
     f('code', 'Mã', 'code', { prefix: 'CT' }), f('order_id', 'Đơn hàng', 'ref', { ref: 'order', show: 'order_no' }),
@@ -149,7 +167,8 @@
     f('order_id', 'Đơn hàng', 'ref', { ref: 'order', show: 'order_no', list: false }),
     f('cont_no', 'Số container'),
     f('kind', 'Loại chi hộ', 'select', { options: ['Nâng + hạ', 'Phí nâng', 'Phí hạ', 'Cược cont', 'Phí khác'], def: 'Nâng + hạ' }),
-    f('lift', 'Phí nâng', 'money', { list: false }), f('drop', 'Phí hạ', 'money', { list: false }), f('deposit', 'Cược / phí khác', 'money', { list: false }),
+    f('lift', 'Phí nâng', 'money', { list: false }), f('lift_inv', 'Số HĐ phí nâng', 'text', { list: false }),
+    f('drop', 'Phí hạ', 'money', { list: false }), f('drop_inv', 'Số HĐ phí hạ', 'text', { list: false }), f('deposit', 'Cược / phí khác', 'money', { list: false }),
     f('amount', 'Số tiền chi hộ', 'money', { required: true, sum: true, hint: 'Để trống thì tự cộng phí nâng + hạ + cược', calc: r => U.num(r.lift) + U.num(r.drop) + U.num(r.deposit) || U.num(r.amount) }),
     f('invoice_ref', 'Số hóa đơn', 'text'),
     f('paid', 'Khách đã trả', 'money', { readonly: true, sum: true, virtual: r => Store.paidOf('chi_ho', r.id) }),
@@ -326,7 +345,7 @@
   /* ===== MENU (theo sidebar CETA) ===== */
   const MENU = [
     { id: 'dashboard', title: 'Tổng quan', icon: 'home', page: 'dashboard' },
-    { title: 'Đơn hàng', icon: 'doc', items: ['order', 'order_customer', 'invoice', 'document'] },
+    { title: 'Đơn hàng', icon: 'doc', items: ['order', { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, 'order_customer', 'invoice', 'document'] },
     { title: 'Vận hành', icon: 'truck', items: ['route', 'shipping_order', 'road', 'road_schedule', 'route_fuel', { id: 'board', title: 'Bảng điều vận', page: 'board' }] },
     { title: 'Doanh thu & Chi phí', icon: 'money', items: ['revenue', 'chi_ho', { id: 'receivable', title: 'Công nợ & thanh toán', page: 'receivable' }, 'customer_payment', 'cost_request', 'op_cost', 'receipt_voucher', 'payment_voucher', { id: 'import_month', title: 'Nhập bảng tổng hợp tháng (Excel)', page: 'importMonth' }] },
     { title: 'Báo cáo', icon: 'chart', items: [{ id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu - chi phí theo tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },

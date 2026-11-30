@@ -207,6 +207,23 @@ table.grid thead .actc { background: var(--surface-2); }
 @keyframes fade { from { opacity: 0; } }
 .modal { margin: 40px auto auto; background: var(--surface); border-radius: 16px; width: min(900px, calc(100% - 24px)); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; max-height: calc(100vh - 80px); animation: pop .16s ease-out; }
 .modal.sm { width: min(480px, calc(100% - 24px)); }
+.modal.xl { width: min(1280px, calc(100% - 24px)); }
+.modal.xl .mini-kpis { grid-template-columns: repeat(4, 1fr); }
+label.chk { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 4px 0 8px; }
+/* Nhập nhanh container: bảng nhập như Excel */
+.qgrid { border-collapse: collapse; font-size: 13px; min-width: 100%; }
+.qgrid th { background: var(--surface-2); font-weight: 600; font-size: 12px; padding: 6px 4px; border: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+.qgrid th.grp { text-align: center; }
+.qgrid td { border: 1px solid var(--line); padding: 0; }
+.qgrid td.n { text-align: center; color: var(--ink-3); width: 32px; padding: 0 4px; }
+.qgrid input, .qgrid select { width: 100%; min-width: 70px; border: 0; background: transparent; padding: 6px; font: inherit; color: inherit; outline: none; }
+.qgrid input.m { text-align: right; min-width: 92px; }
+.qgrid input.w { min-width: 130px; }
+.qgrid input:focus, .qgrid select:focus { background: var(--info-bg); }
+.qgrid tr.bad td { background: var(--bad-bg); }
+.qgrid tr.dup td { background: var(--warn-bg); }
+.qgrid td.x button { border: 0; background: none; color: var(--ink-3); cursor: pointer; padding: 4px 6px; }
+.qgrid tfoot td { padding: 6px; font-weight: 600; text-align: right; background: var(--surface-2); }
 @keyframes pop { from { transform: translateY(10px); opacity: .6; } }
 .drawer { margin-left: auto; height: 100%; width: min(560px, 100%); background: var(--surface); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; animation: slide .18s ease-out; }
 @keyframes slide { from { transform: translateX(30px); opacity: .6; } }

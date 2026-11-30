@@ -145,7 +145,7 @@
       SA.setSession({ id: adm.id, name: adm.name, username: adm.username });
       WA.location.hash = '#/p/dashboard'; await sleep(200);
       const fails = [];
-      const routes = Object.keys(WA.TMG_MODULES).map(k => 'm/' + k).concat(['p/dashboard', 'p/board', 'p/rpt_vehicle', 'p/rpt_vehicle/' + SA.all('vehicle')[0].id, 'p/rpt_month', 'p/rpt_cat', 'p/rpt_trip', 'p/rpt_fuel', 'p/rpt_debt', 'p/rpt_settle', 'p/rpt_expiry', 'p/settings', 'p/backup', 'p/trash']);
+      const routes = Object.keys(WA.TMG_MODULES).map(k => 'm/' + k).concat(['p/dashboard', 'p/board', 'p/rpt_vehicle', 'p/rpt_vehicle/' + SA.all('vehicle')[0].id, 'p/rpt_month', 'p/rpt_cat', 'p/rpt_trip', 'p/rpt_fuel', 'p/rpt_debt', 'p/rpt_settle', 'p/rpt_expiry', 'p/settings', 'p/backup', 'p/trash', 'p/quick_orders']);
       for (const r of routes) {
         WA.location.hash = '#/' + r; await sleep(r === 'p/backup' ? 250 : 40);
         if (!WA.document.querySelector('.page-head h1')) fails.push('Không hiển thị ' + r);
@@ -386,6 +386,93 @@
       eq(I.undo('TH-2026-10'), 10, 'Số bản ghi được gỡ');
       const f2 = SA.finance(R); eq([f2.revenue, f2.cost, f2.chiho], [f0.revenue, f0.cost, f0.chiho], 'Gỡ xong tài chính phải về như cũ');
       ok(SA.trash().filter(x => x.rec.import_batch === 'TH-2026-10').length === 10, 'Bản ghi gỡ phải nằm trong thùng rác');
+      ok(!A.errors.length, A.errors.join('\n'));
+    });
+
+    await t('Nhập nhanh container (dán từ Excel) → doanh thu + chi hộ → bảng kê → file Excel gửi khách', async () => {
+      WA.confirm = () => true; let msg = ''; WA.alert = m => { msg = m; };
+      const cust = SA.insert('customer', { code: 'KH-BK', name: 'Khách Bảng Kê Thử', address: 'Cảng Thử', tax_code: '0101' });
+      const veh = SA.insert('vehicle', { plate: '77Z-777.77', state: 'Xe trống' });
+      SA.saveSettings({ company: 'CÔNG TY TNHH TMG LOGISTICS', bank: '999 Tại Ngân hàng Thử', chiho_payee: 'Người Nhận Thử', chiho_bank: '888 Tại Ngân hàng B' });
+      const nO = SA.all('order').length, nR = SA.all('revenue').length, nC = SA.all('chi_ho').length;
+      d3.querySelector('#modal-root').innerHTML = ''; WA.PAGES_qoReset && WA.PAGES_qoReset(); WA.location.hash = '#/p/quick_orders'; await sleep(80);
+      const qc = d3.querySelector('#qc'); ok(qc, 'Chưa có trang Nhập nhanh container');
+      qc.value = cust.id; qc.dispatchEvent(new Event('change'));
+      const qf = d3.querySelector('#qf'); qf.value = '3.500.000'; qf.dispatchEvent(new Event('input'));
+      // Dán 2 dòng: cont | booking | xe | ngày | cont | X/N | cảng nâng | đóng/rút | cảng hạ | cước | neo | lưu bãi | phí nâng | số HĐ nâng
+      const dt = new WA.DataTransfer();
+      dt.setData('text/plain', 'tstu7000001\tBKT1\t77Z-777.77\t02/11/2026\t40HC\tXuất\tCát Lái Thử\tNhà máy Thử\tSolog Thử\t3.600.000\t\t972.000\t907.000\t1592301\r\nTSTU7000002\tBKT1\t\t03/11/2026\t20\tRỗng\tCát Lái Thử\t\tSolog Thử\t\t1.000.000\t\t\t\r\n');
+      const first = d3.querySelector('#qg [data-r="0"][data-k="cont"]');
+      first.dispatchEvent(new WA.ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); await sleep(30);
+      eq(d3.querySelector('#qg [data-r="1"][data-k="cont"]').value, 'TSTU7000002', 'Dán nhiều dòng');
+      eq(d3.querySelector('#qg [data-r="0"][data-k="size"]').value, "40'", 'Loại cont 40HC -> 40\'');
+      d3.querySelector('#qsave').click(); await sleep(50);
+      ok(/lỗi/.test(msg), 'Dòng thiếu số xe phải báo lỗi: ' + msg);
+      ok(d3.querySelector('#qg tr.bad'), 'Dòng lỗi phải tô đỏ');
+      const qp = d3.querySelector('#qp'); qp.value = '77Z-777.77'; qp.dispatchEvent(new Event('input'));
+      d3.querySelector('#qsave').click(); await sleep(150);
+      eq([SA.all('order').length - nO, SA.all('revenue').length - nR, SA.all('chi_ho').length - nC], [2, 2, 1], 'Tạo 2 đơn, 2 doanh thu, 1 chi hộ');
+      const o1 = SA.all('order').find(o => o.order_no === 'TSTU7000001'), o2 = SA.all('order').find(o => o.order_no === 'TSTU7000002');
+      eq([o1.status, o1.vehicle_id, o1.cont_size, o1.drop_date, o1.freight, o1.storage_fee, o1.revenue, o1.stuff_place], ['Hoàn thành', veh.id, "40'", '2026-11-02', 3600000, 972000, 4572000, 'Nhà máy Thử']);
+      eq([o2.freight, o2.anchor_fee, o2.revenue, o2.cont_size], [3500000, 1000000, 4500000, "20'"], 'Dòng không ghi cước lấy cước mặc định');
+      const rv1 = SA.all('revenue').find(r => r.order_id === o1.id);
+      eq([rv1.amount, rv1.total, rv1.status, rv1.collect], [4572000, 4937760, 'Đã xác nhận', 'Công nợ'], 'Doanh thu = cước + lưu bãi, gồm VAT 8%');
+      const ch1 = SA.all('chi_ho').find(r => r.order_id === o1.id);
+      eq([ch1.lift, ch1.lift_inv, ch1.amount, ch1.customer_id], [907000, '1592301', 907000, cust.id], 'Chi hộ phí nâng kèm số HĐ');
+      // Nhập lại cùng container, cùng ngày -> bỏ qua (tô vàng)
+      const st = WA.document.querySelector('#qg'); ok(st, 'Lưới nhập còn');
+      // Sửa đơn: đổi cước + thêm phí hạ -> doanh thu và chi hộ tự cập nhật
+      SA.update('order', o1.id, { freight: 3700000, revenue: 4672000, drop_fee: 1925000, drop_inv: '246812' });
+      WA.TMG_BK.syncOrder(SA.get('order', o1.id));
+      eq([SA.get('revenue', rv1.id).amount, SA.get('revenue', rv1.id).total], [4672000, 5045760], 'Sửa cước -> doanh thu cập nhật');
+      eq([SA.get('chi_ho', ch1.id).drop, SA.get('chi_ho', ch1.id).amount, SA.get('chi_ho', ch1.id).kind], [1925000, 2832000, 'Nâng + hạ'], 'Thêm phí hạ -> chi hộ cập nhật');
+
+      // Tạo bảng kê qua giao diện
+      d3.querySelector('#modal-root').innerHTML = ''; WA.location.hash = '#/m/invoice'; await sleep(80);
+      d3.querySelector('#ha_buildInvoice').click(); await sleep(30);
+      const bf = d3.querySelector('#bf'); bf.c.value = cust.id; bf.m.value = '2026-11'; bf.m.dispatchEvent(new Event('change'));
+      ok(d3.querySelector('#bfi').textContent.includes('2 đơn'), 'Dự kiến số đơn: ' + d3.querySelector('#bfi').textContent);
+      bf.requestSubmit(); await sleep(80);
+      const inv = SA.all('invoice').find(i => i.customer_id === cust.id);
+      ok(inv, 'Không tạo bảng kê'); eq([inv.order_ids.length, inv.amount, inv.from, inv.to], [2, 4672000 + 4500000, '2026-11-01', '2026-11-30']);
+      ok(d3.querySelector('#bkdl'), 'Không mở màn hình xem bảng kê');
+      eq(WA.TMG_BK.chihoOf(inv), 2832000, 'Chi hộ kèm bảng kê');
+      // Tạo lại cùng tháng: đơn đã có bảng kê thì bỏ qua
+      d3.querySelector('#modal-root').innerHTML = ''; d3.querySelector('#ha_buildInvoice').click(); await sleep(30);
+      const bf2 = d3.querySelector('#bf'); bf2.c.value = cust.id; bf2.m.value = '2026-11'; bf2.m.dispatchEvent(new Event('change'));
+      ok(d3.querySelector('#bfi').textContent.includes('Không có'), 'Đơn đã lên bảng kê phải bị bỏ qua');
+      d3.querySelector('#modal-root').innerHTML = '';
+
+      // File Excel: đọc lại bằng bộ đọc xlsx của TMG
+      const blob = WA.TMG_BK.excel(inv);
+      const sheets = await WA.TMG_Import.readXlsx(await blob.arrayBuffer());
+      eq(sheets.map(s => s.name), ['bảng kê', 'chi hộ'], 'Hai sheet như mẫu');
+      const flat = s => Object.values(s.rows).flatMap(r => Object.values(r));
+      const s1 = flat(sheets[0]), s2 = flat(sheets[1]);
+      ok(s1.includes('BẢNG KÊ CƯỚC VẬN CHUYỂN THÁNG 11 NĂM 2026'), 'Tiêu đề bảng kê: ' + s1.filter(v => /BẢNG KÊ/.test(v)));
+      ok(s1.includes('KÍNH GỬI: KHÁCH BẢNG KÊ THỬ'), 'Kính gửi khách');
+      ok(s1.includes('TSTU7000001') && s1.includes('Lưu bãi') && s1.includes('Neo cont') && s1.includes('Địa điểm đóng/ rút hàng'), 'Cột cont, lưu bãi, neo cont, đóng/rút');
+      const tot = 4672000 + 4500000, vat = Math.round(4672000 * 0.08) + Math.round(4500000 * 0.08);
+      ok(s1.includes(tot + vat), 'Tổng tiền XHĐ ' + (tot + vat) + ' không có trong file');
+      ok(s1.includes('- Số tài khoản: 999 Tại Ngân hàng Thử'), 'Tài khoản nhận cước');
+      ok(s2.includes('BẢNG CHI HỘ THÁNG 11 NĂM 2026') && s2.includes('1592301') && s2.includes('246812') && s2.includes(2832000), 'Sheet chi hộ: số HĐ nâng/hạ, tổng');
+      ok(!s2.includes('TSTU7000002'), 'Cont không có chi hộ không nằm trong sheet chi hộ');
+      ok(s2.includes('- Tên người thụ hưởng: Người Nhận Thử') && s2.includes('- Số tài khoản: 888 Tại Ngân hàng B'), 'Người nhận tiền chi hộ riêng');
+      ok(/^Bang-ke-.*2026-11\.xlsx$/.test(WA.TMG_BK.fileName(inv)), WA.TMG_BK.fileName(inv));
+
+      // Số hóa đơn của bảng kê -> gắn cho doanh thu / chi hộ (công nợ theo hóa đơn)
+      SA.update('invoice', inv.id, { invoice_no: '0000123' }); WA.TMG_BK.stampInvoiceNo(SA.get('invoice', inv.id));
+      eq([SA.get('revenue', rv1.id).invoice_ref, SA.get('chi_ho', ch1.id).invoice_ref, SA.get('order', o2.id).invoice_ref], ['0000123', '0000123', '0000123']);
+      ok(SA.receivables().items.some(x => x.inv === '0000123' && x.t === 'chi_ho'), 'Công nợ thấy hóa đơn 0000123');
+
+      // Form đơn hàng chia nhóm
+      WA.location.hash = '#/m/order'; await sleep(80); d3.querySelector('#add').click(); await sleep(30);
+      const hs = [...d3.querySelectorAll('#mf .form-sec h4')].map(h => h.textContent);
+      ok(hs.includes('Chi hộ (khách trả lại, gồm VAT)') && hs.includes('Tuyến đường & ngày'), 'Nhóm form: ' + hs.join(', '));
+      d3.querySelector('#modal-root').innerHTML = '';
+
+      // Dọn dữ liệu thử
+      [['invoice', [inv.id]], ['order', [o1.id, o2.id]], ['revenue', SA.all('revenue').filter(r => [o1.id, o2.id].includes(r.order_id)).map(r => r.id)], ['chi_ho', [ch1.id]]].forEach(([c, ids]) => ids.forEach(id => SA.remove(c, id)));
       ok(!A.errors.length, A.errors.join('\n'));
     });
 
