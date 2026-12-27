@@ -34,6 +34,8 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - Chuyến: bắt đầu (nhập km), hoàn thành (km cuối, chụp POD) → tự cập nhật đơn hàng và trạng thái xe
 - **Đề nghị chi phí** có chụp ảnh hoá đơn → chờ duyệt trên web
 - **Ứng lương** (chọn ngay trong Đề nghị chi phí): duyệt 2 cấp → chi → tự trừ vào bảng lương, không tính vào chi phí xe
+- **Chi phí và lời lỗ từng chuyến**: mở đơn hàng, mọi khoản chi tách rõ (tài xế báo, dầu, lương chuyến) và lời / lỗ (nội bộ)
+- **Đơn gửi khách** (*Vận hành → Đơn gửi khách*): chỉ cước, phát sinh, VAT, chi hộ; in / PDF, Excel, sao chép gửi Zalo
 - **Duyệt chi phí**: sửa được khoản chi, số tiền, số HĐ, đơn hàng ngay trong hộp duyệt; phí nâng / hạ duyệt xong tự điền vào đơn
 - **Theo dõi dầu** (*Vận hành → Theo dõi dầu*): đầu kỳ + đổ thêm − cuối kỳ, so với dầu tính trên từng đơn
 - **Quyền nhập cước / lương chuyến**: Kế toán, Quản trị viên; Điều vận chỉ khi được cấp (*Quản trị → Tài khoản đăng nhập*). Tài xế không bao giờ nhập hay thấy cước

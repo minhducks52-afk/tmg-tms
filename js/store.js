@@ -722,6 +722,23 @@
     const used = close == null ? null : r1(open + fillL - close), noFuel = orders.filter(o => !U.num(o.fuel_l)).length;
     return { rec, open, openPrice, carried, fills, fillL, fillM, orders, est, estM, noFuel, left: r1(open + fillL - est), close, used, diff: used == null ? null : r1(used - est), diffM: used == null ? null : Math.round(used * avg - estM) };
   };
+  /* ---- Sổ chi phí của một đơn / chuyến (nội bộ): mọi khoản chi tách rõ + lời lỗ ----
+     Kế toán duyệt là khoản tài xế báo vào đơn. Chi phí xe = khoản đã duyệt + dầu + lương chuyến. Chi hộ khách trả lại nên đứng riêng, không tính lời lỗ. */
+  let reqMemo = null, fuelMemo = null;
+  const groupBy = (list, key) => { const m = new Map(); list.forEach(r => { const k = r[key]; if (k) (m.get(k) || m.set(k, []).get(k)).push(r); }); return m; };
+  Store.orderBook = function (o) {
+    const C = Store.all('cost_request'), F = Store.all('route_fuel');
+    if (!reqMemo || reqMemo.C !== C) reqMemo = { C, byOrder: groupBy(C, 'order_id'), byRoute: groupBy(C.filter(r => !r.order_id), 'route_id') };
+    if (!fuelMemo || fuelMemo.F !== F) fuelMemo = { F, byRoute: groupBy(F, 'route_id') };
+    const t = Store.tripOf(o.id), n = t ? (t.order_ids || []).length : 1; // chuyến chở nhiều đơn: khoản ghi chung cho chuyến chia đều
+    const own = (reqMemo.byOrder.get(o.id) || []).map(r => ({ r, amount: U.num(r.amount) })), shared = (t && reqMemo.byRoute.get(t.id) || []).map(r => ({ r, amount: Math.round(U.num(r.amount) / n), shared: n > 1 }));
+    const rows = own.concat(shared).filter(x => !Store.isSalaryAdvance(x.r) && x.r.status !== 'Từ chối').map(x => Object.assign(x, { name: Store.costName(x.r) || 'Chi phí khác', chiho: Store.isChiHo(x.r), ok: ['Kế toán đã duyệt', 'Đã duyệt', 'Đã chi'].includes(x.r.status) })).sort((a, b) => a.chiho - b.chiho || String(a.r.date).localeCompare(String(b.r.date)));
+    const sum = f => rows.filter(f).reduce((s, x) => s + x.amount, 0), fills = t ? fuelMemo.byRoute.get(t.id) || [] : [];
+    const fuel = U.num(o.fuel_cost) || Math.round(fills.reduce((s, r) => s + U.num(r.total), 0) / n), fuelSrc = U.num(o.fuel_cost) ? `Dầu tính cho chuyến ${U.num(o.fuel_l)} lít` : fuel ? 'Dầu đổ trong chuyến' : '';
+    const base = U.num(o.freight) + U.num(o.anchor_fee) + U.num(o.storage_fee) + U.num(o.extra_fee), rev = Store.revBasis() === 'Trước VAT' ? base : base + Math.round(base * (global.TMG_vatRate ? global.TMG_vatRate(o.vat || '8%') : 0));
+    const wage = U.num(o.trip_wage), cost = sum(x => !x.chiho && x.ok), total = cost + fuel + wage;
+    return { rows, cost, wait: sum(x => !x.ok), fuel, fuelSrc, wage, rev, total, profit: rev - total };
+  };
   Store.DEL_WAIT = 'Chờ duyệt xoá';
   // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
   Store.CHI_HO = 'Chi hộ khách';

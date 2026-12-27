@@ -10,9 +10,11 @@
   const dOf = o => o.drop_date || o.pickup_date || '';
 
   // Chi hộ của 1 đơn: ưu tiên bản ghi Chi hộ gắn đơn (có thể đã sửa tay), không có thì lấy từ đơn
-  function chihoRec(o) { return S().all('chi_ho').find(c => c.order_id === o.id && !c.cost_request_id); }
+  let chMemo = null; // chi hộ gom theo đơn, dựng lại khi dữ liệu đổi
+  const recsOf = id => { const C = S().all('chi_ho'); if (!chMemo || chMemo.C !== C) { const m = new Map(); C.forEach(c => { if (c.order_id) (m.get(c.order_id) || m.set(c.order_id, []).get(c.order_id)).push(c); }); chMemo = { C, m }; } return chMemo.m.get(id) || []; };
+  function chihoRec(o) { return recsOf(o.id).find(c => !c.cost_request_id); }
   // Các khoản tài xế gửi từ App, đã duyệt, thuộc đơn này
-  const appRecs = o => S().all('chi_ho').filter(c => c.order_id === o.id && c.cost_request_id).sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  const appRecs = o => recsOf(o.id).filter(c => c.cost_request_id).sort((a, b) => String(a.code).localeCompare(String(b.code)));
   const appSum = (o, k) => appRecs(o).reduce((s, c) => s + num(c[k]), 0);
   function chihoOfOrder(o) {
     const b = chihoBase(o), ap = appRecs(o); if (!ap.length) return Object.assign(b, { note: '' });
@@ -27,6 +29,19 @@
     return { lift, liftInv: o.lift_inv || '', drop, dropInv: o.drop_inv || '', dep, total: lift + drop + dep };
   }
 
+  // Phần GỬI KHÁCH của 1 đơn: cước + phát sinh (có VAT) + từng khoản chi hộ. Không chứa chi phí nội bộ, lương, dầu, lãi lỗ
+  function custDoc(o) {
+    const rate = rateOf(o.vat || '8%'), ch = chihoOfOrder(o), b = chihoRec(o);
+    const freight = [['Cước vận chuyển', num(o.freight)], ['Neo cont', num(o.anchor_fee)], ['Lưu bãi', num(o.storage_fee)], ['Phụ phí khác', num(o.extra_fee)]].filter(x => x[1]).map(([name, amount]) => ({ name, amount }));
+    const base = freight.reduce((s, x) => s + x.amount, 0), vat = Math.round(base * rate), chiho = [];
+    if (ch.lift) chiho.push({ name: 'Phí nâng', inv: ch.liftInv, amount: ch.lift });
+    if (ch.drop) chiho.push({ name: 'Phí hạ', inv: ch.dropInv, amount: ch.drop });
+    const kinds = {}; appRecs(o).filter(c => num(c.deposit)).forEach(c => { kinds[c.kind] = (kinds[c.kind] || 0) + num(c.deposit); });
+    Object.entries(kinds).forEach(([name, amount]) => chiho.push({ name, amount }));
+    const left = ch.total - chiho.reduce((s, x) => s + x.amount, 0); if (left > 0) chiho.push({ name: b && b.kind === 'Phí khác' ? 'Chi hộ khác' : 'Cược cont / chi hộ khác', amount: left });
+    const main = num(o.freight);
+    return { o, freight, main, extra: base - main, base, vatRate: o.vat || '8%', vat, freightTotal: base + vat, chiho, chihoTotal: ch.total, total: base + vat + ch.total };
+  }
   // Đơn hàng thuộc bảng kê: theo danh sách đơn đã chốt, không có thì theo khách + khoảng ngày (+ booking)
   function ordersOf(inv) {
     const ids = inv.order_ids || [];
@@ -334,5 +349,5 @@
     return n;
   }
 
-  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, stampInvoiceNo, plateKey, nameKey };
+  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, custDoc, stampInvoiceNo, plateKey, nameKey };
 })(window);
