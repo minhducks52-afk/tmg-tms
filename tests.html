@@ -570,7 +570,7 @@
         WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); dq('[data-qa="cost"]').click(); await sleep(30);
         const f = dq('#sheet-root form'), n = SD.all('cost_request').length; f.amt.value = U.money(amt); f.requestSubmit(); await sleep(60); eq(SD.all('cost_request').length, n, 'Chưa chọn khoản chi mà vẫn gửi');
         f.querySelector('button.btn').disabled = false; [...f.querySelectorAll('[name=cat]')].find(x => x.value === 'item:' + item).click();
-        if (item === 'Sửa xe') ok(!f.od.offsetParent, 'Sửa xe không hỏi container');
+        if (item === 'Sửa xe') { f.od.value = ''; f.od.dispatchEvent(new WD.Event('change', { bubbles: true })); ok(!f.cont.offsetParent, 'Sửa xe không hỏi số container'); }
         else { ok(f.od.offsetParent, 'Phải hỏi container'); f.od.value = order || ''; f.od.dispatchEvent(new WD.Event('change', { bubbles: true })); eq(!!f.cont.offsetParent, !order, 'Ô số container'); f.cont.value = cont || ''; f.inv.value = inv || ''; }
         f.pm.value = 'Tài xế ứng trước'; f.requestSubmit(); await sleep(250); return SD.all('cost_request').find(x => x.amount === amt && x.item === item);
       };
@@ -595,6 +595,32 @@
       // Từ chối: không vào chi hộ
       const x = await send('Vé cổng', 70000, od.id); await openRec('cost_request', x.id); await clickAct('approveCost'); q3('#rr').value = 'Sai'; q3('#rj').click(); await sleep(60); ok(!rec(x.id) && SA.get('cost_request', x.id).status === 'Từ chối');
       ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
+    await t('Tạo nhanh đơn cho tài xế: tài xế tiếp nhận, báo số cont, nhập chi phí trên đơn; nhập container sau không thành hai đơn', async () => {
+      WA.confirm = () => true; WD.confirm = () => true; login('admin'); const cu = SA.all('customer')[0], loc = SA.all('location')[0], nL = SA.all('location').length;
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(50); WA.location.hash = '#/m/order'; await sleep(120); q3('#ha_quickDriver').click(); await sleep(40);
+      const f = q3('#qd'); f.requestSubmit(); await sleep(20); ok(/Tên đơn hàng, Khách hàng, Xe/.test(q3('#qde').textContent), 'Bắt buộc tên, khách, xe');
+      Object.entries({ name: 'Đóng hàng kiểm thử', move_type: 'Nhập', customer_id: cu.id, vehicle_id: drv.vehicle_id, pick: loc.name.toUpperCase(), stuff_place: 'Kho Thử', drop: 'Cảng Mới Tinh', driver_note: 'Gọi anh Nam' }).forEach(([k, v]) => { f.elements[k].value = v; }); f.requestSubmit(); await sleep(250);
+      const o = SA.all('order').find(x => x.name === 'Đóng hàng kiểm thử'); eq([o.status, o.order_no, o.pickup_location, o.driver_id], ['Chờ tài xế xác nhận', '', loc.id, drv.id]); eq(SA.all('location').length, nL + 1, 'Địa điểm mới');
+      WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); const home = WD.document.body.innerText; ok(/Điểm lấy hàng[\s\S]*Điểm rút hàng\s+Kho Thử[\s\S]*Nơi trả rỗng\s+Cảng Mới Tinh/.test(home), 'Thứ tự 3 điểm hàng nhập'); ok(['Đóng hàng kiểm thử', 'Kho Thử', 'Cảng Mới Tinh', 'Gọi anh Nam'].every(x => home.includes(x)), 'App không hiện đủ thông tin đơn');
+      dq('[data-acc="' + o.id + '"]').click(); await sleep(250); const r = SA.all('route').find(x => (x.order_ids || []).includes(o.id)); ok(r, 'Chưa tạo chuyến'); eq([SA.get('order', o.id).status, SA.get('order', o.id).accepted_by], ['Chờ nhận hàng', drv.name]); ok(!dq('[data-acc="' + o.id + '"]'), 'Vẫn còn nút tiếp nhận');
+      // Văn phòng sửa điểm / loại hàng trên đơn: chuyến và App đổi theo
+      eq([r.from_location, r.stuff_place, r.move_type], [loc.id, 'Kho Thử', 'Nhập']); SA.update('order', o.id, { stuff_place: 'Kho Sửa', move_type: 'Xuất' }); WA.TMG_BK.syncRoutesOf(SA.get('order', o.id)); await sleep(250);
+      eq([SA.get('route', r.id).stuff_place, SA.get('route', r.id).move_type], ['Kho Sửa', 'Xuất']); ok(/Nơi lấy rỗng[\s\S]*Kho đóng hàng\s+Kho Sửa[\s\S]*Điểm hạ\s+Cảng Mới Tinh/.test(dq('[data-r="' + r.id + '"]').innerText), 'Thứ tự 3 điểm hàng xuất');
+      // Văn phòng tự lập chuyến cho đơn chưa gán xe
+      const o3 = SA.insert('order', { code: 'DH-LK', name: 'Liên kết', status: 'Khởi tạo', customer_id: cu.id, pickup_location: loc.id, stuff_place: 'Kho LK', move_type: 'Xuất' }), r3 = SA.insert('route', { code: 'CX-LK', status: 'Chưa bắt đầu', vehicle_id: drv.vehicle_id, driver_id: drv.id, order_ids: [o3.id] }); WA.TMG_BK.syncRoute(r3);
+      eq([SA.get('order', o3.id).vehicle_id, SA.get('route', r3.id).from_location, SA.get('route', r3.id).stuff_place], [drv.vehicle_id, loc.id, 'Kho LK']); SA.remove('route', r3.id); SA.remove('order', o3.id); await sleep(200);
+      // Chi phí khi chưa có số cont: gắn đúng đơn, đúng chuyến
+      const cost = async (item, amt) => { dq('[data-r="' + r.id + '"] [data-go="cost"]').click(); await sleep(30); const c = dq('#sheet-root form'); [...c.querySelectorAll('[name=cat]')].find(x => x.value === 'item:' + item).click(); eq(c.od.value, o.id, 'Phải chọn sẵn đơn'); ok(!c.route.offsetParent && !c.cont.offsetParent, 'Không hỏi lại chuyến / số cont'); c.amt.value = U.money(amt); c.pm.value = 'Tài xế ứng trước'; c.requestSubmit(); await sleep(250); return SD.all('cost_request').find(x => x.amount === amt && x.order_id === o.id); };
+      const c1 = await cost('Phí nâng', 1010000), c2 = await cost('Sửa xe', 202000); eq([c1.route_id, c1.customer_id, c2.route_id, c2.charge], [r.id, cu.id, r.id, 'Chi phí xe']);
+      dq('[data-r="' + r.id + '"] [data-go="cont"]').click(); await sleep(30); const k = dq('#sheet-root form'); k.c.value = 'tstu 999 8887'; k.requestSubmit(); await sleep(250); eq(SA.get('order', o.id).order_no, 'TSTU9998887');
+      ok(/1\.212\.000 đ \(2 khoản\)/.test(WD.document.body.innerText), 'Tổng chi phí của đơn');
+      SA.update('cost_request', c1.id, { status: 'Đã duyệt' }); WA.TMG_BK.syncRequest(SA.get('cost_request', c1.id)); eq(SA.all('chi_ho').find(x => x.cost_request_id === c1.id).cont_no, 'TSTU9998887');
+      // Cuối tháng nhập container đó từ file / nhập nhanh: gộp, không tính đôi
+      const o2 = SA.insert('order', { code: 'DH-GOP', order_no: 'TSTU9998887', status: 'Hoàn thành', customer_id: cu.id, vehicle_id: drv.vehicle_id, pickup_date: U.today(), lift_fee: 1010000 }); WA.TMG_BK.mergeApp(o2);
+      ok(SA.get('order', o.id)._deleted, 'Còn hai đơn'); eq([SA.get('cost_request', c2.id).order_id, SA.get('route', r.id).order_ids[0], WA.TMG_BK.chihoOfOrder(SA.get('order', o2.id)).total, SA.get('order', o2.id).name], [o2.id, o2.id, 1010000, 'Đóng hàng kiểm thử']);
+      WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 
     await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {

@@ -53,6 +53,8 @@
   // Máy chủ (từ phiên bản 3) chỉ gửi bản rút gọn của đơn hàng, không có giá cước, và tự cập nhật trạng thái đơn theo chuyến
   const LITE = () => CLOUD && ((Store.cloud.profile || {}).version || 0) >= 3;
   const orderOf = id => Store.get(LITE() ? 'order_lite' : 'order', id);
+  // Đơn văn phòng vừa giao, chưa tiếp nhận (chưa nằm trong chuyến nào)
+  const newOrders = () => { const inRoute = new Set(Store.all('route').filter(r => r.status !== 'Hủy').flatMap(r => r.order_ids || [])); return Store.all(LITE() ? 'order_lite' : 'order').filter(o => o.vehicle_id === S.vehicle_id && (!o.driver_id || o.driver_id === S.driver_id) && o.status === 'Chờ tài xế xác nhận' && !inRoute.has(o.id)).sort((a, b) => String(a.pickup_date).localeCompare(String(b.pickup_date))); };
   const setOrders = (r, patch) => { if (!LITE()) (r.order_ids || []).forEach(id => Store.update('order', id, patch, me().name)); };
   // Bảng lương kế toán / giám đốc đã gửi (bản nháp "Tạo mới" chưa hiện)
   const mySalary = () => Store.all('salary').filter(s => s.driver_id === S.driver_id && ['Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt'].includes(s.status)).sort((a, b) => String(b.month).localeCompare(String(a.month)));
@@ -126,7 +128,7 @@
       <div class="hdr"><div class="row"><span class="plate">${esc(car().plate)}</span><div class="who"><b>${esc(me().name)}</b><small>${esc(Store.label('vehicle_group', car().group_id))}${CLOUD ? ' · <span id="dsync"></span>' : ''}</small></div><button class="out" id="lo" title="Kết thúc ca">${ic('logout')}</button></div></div>
       <div class="stats"><div class="stat"><div class="l">Chuyến T${m}</div><div class="v">${trips}</div></div><div class="stat"><div class="l">Chi phí T${m}</div><div class="v">${short(fin.cost)}</div></div><div class="stat"><div class="l">Tạm ứng còn</div><div class="v">${short(advLeft())}</div></div></div>
       <div id="view"></div></div>
-      <nav class="nav"><div class="in">${[['home', 'home', 'Trang chủ'], ['trips', 'route', 'Chuyến'], ['new', 'plus', ''], ['money', 'wallet', 'Thu chi'], ['me', 'user', 'Cá nhân']].map(([k, i, l]) => k === 'new' ? `<button class="fab" data-t="new"><span>${ic('plus')}</span></button>` : `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${ic(i)}${l}${k === 'money' && nUpd ? `<span class="bd">${nUpd}</span>` : ''}</button>`).join('')}</div></nav>`;
+      <nav class="nav"><div class="in">${[['home', 'home', 'Trang chủ'], ['trips', 'route', 'Chuyến'], ['new', 'plus', ''], ['money', 'wallet', 'Thu chi'], ['me', 'user', 'Cá nhân']].map(([k, i, l]) => k === 'new' ? `<button class="fab" data-t="new"><span>${ic('plus')}</span></button>` : `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${ic(i)}${l}${k === 'money' && nUpd ? `<span class="bd">${nUpd}</span>` : k === 'trips' && newOrders().length ? `<span class="bd">${newOrders().length}</span>` : ''}</button>`).join('')}</div></nav>`;
     $('#lo').onclick = () => {
       const pend = CLOUD ? Store.cloud.state().pending : 0;
       if (!confirm(pend ? `Còn ${pend} thay đổi chưa gửi lên máy chủ (cần có mạng). Đăng xuất bây giờ có thể làm mất các thay đổi này. Vẫn kết thúc ca?` : 'Kết thúc ca và đăng xuất?')) return;
@@ -153,16 +155,36 @@
 
   /* ---------- Views ---------- */
   const myRoutes = () => Store.all('route').filter(r => r.vehicle_id === S.vehicle_id);
+  // Tuyến 3 điểm: lấy rỗng → kho đóng → hạ (xuất) hoặc lấy hàng → rút hàng → trả rỗng (nhập)
+  const pointLine = pts => `<div style="margin:10px 0 4px">${pts.map(([l, v], i) => `<div style="display:flex;gap:10px"><div style="display:flex;flex-direction:column;align-items:center"><span style="flex:none;width:22px;height:22px;border-radius:50%;background:${i === pts.length - 1 ? 'var(--ok)' : 'var(--brand)'};color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">${i + 1}</span>${i < pts.length - 1 ? '<span style="flex:1;width:2px;min-height:10px;background:var(--line)"></span>' : ''}</div><div style="padding-bottom:10px"><div class="m" style="margin:0">${esc(l)}</div><b>${esc(v || '—')}</b></div></div>`).join('')}</div>`;
+  function orderInfo(o, pts = true) {
+    const spent = myCosts().filter(c => c.order_id === o.id && c.status !== 'Từ chối'), line = (l, v) => v ? `<div class="kv"><span>${l}</span><b style="text-align:right">${esc(v)}</b></div>` : '';
+    return `<div style="margin-top:8px"><b>${esc(Store.orderName(o))}</b>${line('Khách hàng', Store.label('customer', o.customer_id))}${line('Số container', o.order_no)}${line('Loại cont', o.cont_size)}${pts ? pointLine(Store.pointsOf(o.move_type, o.pickup_location, o.stuff_place, o.drop_location)) : ''}${line('Dặn dò', o.driver_note)}${spent.length ? line('Chi phí đã nhập', `${U.money(spent.reduce((s, c) => s + U.num(c.amount), 0))} đ (${spent.length} khoản)`) : ''}</div>`;
+  }
+  const newOrderCards = () => { const l = newOrders(); return l.length ? `<div class="sec"><h2>Đơn mới chờ tiếp nhận (${l.length})</h2></div>` + l.map(o => `<div class="card new"><div class="t"><small>${esc(o.code)} · ${U.date(o.pickup_date)}</small>${chip('Đơn mới')}</div>${orderInfo(o)}<div class="acts"><button class="btn sm ok" data-acc="${o.id}">Tiếp nhận đơn</button></div></div>`).join('') : ''; };
+  // Tiếp nhận = tạo chuyến cho đơn đó; máy chủ tự đổi trạng thái đơn
+  async function acceptOrder(id) {
+    let o = orderOf(id);
+    if (LITE()) { try { o = await Store.cloud.fetchOne('order_lite', id); } catch (x) { return toast(x.message); } }
+    if (!o || o._deleted || o.vehicle_id !== S.vehicle_id || o.status !== 'Chờ tài xế xác nhận') { toast('Đơn này đã thay đổi hoặc giao cho xe khác'); return render(); }
+    if (!newOrders().some(x => x.id === id)) return render();
+    const r = ins('route', { code: Store.nextCode('route', 'CX'), type: o.move_type === 'Rỗng' ? 'Chuyến rỗng' : 'Chuyến có hàng', status: 'Chưa bắt đầu', approve: 'Chưa phê duyệt', vehicle_id: S.vehicle_id, driver_id: S.driver_id, order_ids: [id], from_location: o.pickup_location || '', to_location: o.drop_location || '', stuff_place: o.stuff_place || '', move_type: o.move_type || '', pickup_date: o.pickup_date || U.today(), cont_no: '' });
+    setOrders(r, { status: 'Chờ nhận hàng', accepted_by: me().name, accepted_at: U.now() });
+    toast('Đã tiếp nhận ' + Store.orderName(o)); tab = 'trips'; sub = 'active'; render();
+  }
+  // Số container thường chỉ biết sau khi lấy rỗng: tài xế nhập / sửa số do chính mình báo
+  const canCont = (r, ords) => ords.length === 1 && r.status !== 'Hủy' && r.settle !== 'Đã quyết toán' && (!ords[0].order_no || ords[0].order_no === r.cont_no);
   function routeCard(r) {
     const ords = (r.order_ids || []).map(orderOf).filter(Boolean);
     return `<div class="card" data-r="${r.id}"><div class="t"><div><b>${esc(r.code)}</b> · <small>${U.date(r.pickup_date)}</small></div>${chip(r.status)}</div>
-      <div class="route-line"><div class="dots"><i></i><s></s><i class="e"></i></div><div style="flex:1"><div>${esc(Store.label('location', r.from_location) || '—')}</div><div style="height:10px"></div><div>${esc(Store.label('location', r.to_location) || '—')}</div></div></div>
-      ${ords.length ? `<div class="m">Đơn: ${ords.map(o => esc(o.order_no) + ' · ' + esc(Store.label('customer', o.customer_id))).join('; ')}</div>` : ''}
+      ${ords.length > 1 ? '' : pointLine(Store.routePoints(r, ords))}
+      ${ords.map(o => orderInfo(o, ords.length > 1)).join('')}
       <div class="m">Km: ${r.km_start || '—'} → ${r.km_end || '—'}${r.advance ? ` · Tạm ứng ${U.money(r.advance)}` : ''}</div>
-      <div class="acts">${r.status === 'Chưa bắt đầu' ? `<button class="btn sm" data-go="start">Bắt đầu chuyến</button>` : ''}${r.status === 'Đang chạy' ? `<button class="btn sm ok" data-go="end">Hoàn thành chuyến</button><button class="btn sm ghost" data-go="cost">+ Chi phí</button>` : ''}</div></div>`;
+      <div class="acts">${r.status === 'Chưa bắt đầu' ? `<button class="btn sm" data-go="start">Bắt đầu chuyến</button>` : ''}${r.status === 'Đang chạy' ? `<button class="btn sm ok" data-go="end">Hoàn thành chuyến</button>` : ''}${r.status !== 'Hủy' && r.settle !== 'Đã quyết toán' ? `<button class="btn sm ghost" data-go="cost">+ Chi phí</button>` : ''}${canCont(r, ords) ? `<button class="btn sm ghost" data-go="cont">${ords[0].order_no ? 'Sửa số cont' : '+ Số cont'}</button>` : ''}</div></div>`;
   }
   function bindRoutes(el) {
-    $$('[data-r] [data-go]', el).forEach(b => b.onclick = () => { const r = Store.get('route', b.closest('[data-r]').dataset.r); ({ start: () => FORMS.start(r), end: () => FORMS.end(r), cost: () => FORMS.cost(r) })[b.dataset.go](); });
+    $$('[data-r] [data-go]', el).forEach(b => b.onclick = () => { const r = Store.get('route', b.closest('[data-r]').dataset.r); ({ start: () => FORMS.start(r), end: () => FORMS.end(r), cost: () => FORMS.cost(r), cont: () => FORMS.cont(r) })[b.dataset.go](); });
+    $$('[data-acc]', el).forEach(b => b.onclick = () => { b.disabled = true; acceptOrder(b.dataset.acc); });
   }
   function itemCard(x) {
     const del = !x.del || !CAN_DEL() ? '' : x.del.del_status === Store.DEL_WAIT ? `<div class="m"><b>Đã xin xoá, chờ văn phòng duyệt</b></div>` : `<div class="acts"><button class="btn sm ghost" data-del="${x.del.id}">${x.del.status === 'Chờ duyệt' ? 'Xoá' : 'Xin xoá'}</button></div>`;
@@ -208,6 +230,7 @@
       const pend = myCosts().filter(r => r.status === 'Chờ duyệt' || r.status === 'Kế toán đã duyệt');
       const upd = updates();
       el.innerHTML = `${upd.length ? `<div class="sec"><h2>Văn phòng vừa xử lý (${upd.length})</h2><a data-tab="money">Đã xem</a></div>${upd.slice(0, 4).map(r => `<div class="card new"><div class="t"><div><b>${esc(r.code)}</b> · ${esc(r.title)}<div class="m">${esc(r.by)} · ${U.date(r.at)}${r.reason ? '<br>Lý do: ' + esc(r.reason) : ''}</div></div><div style="text-align:right"><div class="amt">${U.money(r.amount)}</div>${chip(r.status)}</div></div></div>`).join('')}` : ''}
+        ${newOrderCards()}
         ${advCards()}
         <div class="sec"><h2>Thao tác nhanh</h2></div>${quick()}
         <div class="sec"><h2>Chuyến hiện tại</h2><a data-tab="trips">Tất cả</a></div>
@@ -224,6 +247,7 @@
       const list = sub === 'active' ? all.filter(r => ['Đang chạy', 'Chưa bắt đầu'].includes(r.status)) : all.filter(r => r.status === 'Hoàn thành' || r.status === 'Hủy');
       el.innerHTML = `<div class="sec"><h2>Chuyến xe</h2><a id="nr">+ Tạo chuyến</a></div>
         <div class="tabs"><button data-s="active" class="${sub === 'active' ? 'on' : ''}">Đang thực hiện</button><button data-s="done" class="${sub === 'done' ? 'on' : ''}">Đã xong</button></div>
+        ${sub === 'active' ? newOrderCards() : ''}
         ${list.slice(0, 60).map(routeCard).join('') || '<div class="empty">Không có chuyến</div>'}`;
       $$('[data-s]', el).forEach(b => b.onclick = () => { sub = b.dataset.s; VIEWS.trips(el); });
       $('#nr', el).onclick = () => FORMS.route(); bindRoutes(el);
@@ -291,6 +315,15 @@
   const done = (close, msg) => { close(); toast(msg); render(); };
 
   const FORMS = {
+    cont(r) {
+      sheet('Số container', `<form id="f"><div class="f"><label>Số container</label><input name="c" autocapitalize="characters" required value="${esc(r.cont_no || '')}" placeholder="VD: EISU8359506"></div><button class="btn">Lưu</button></form>`, (root, close) => {
+        $('#f', root).onsubmit = e => {
+          e.preventDefault(); const c = String(new FormData(e.target).get('c') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (!c) return toast('Nhập số container');
+          if (!/^[A-Z]{4}\d{7}$/.test(c) && !confirm(`Số "${c}" không đúng dạng 4 chữ + 7 số. Vẫn lưu?`)) return;
+          Store.update('route', r.id, { cont_no: c }, me().name); setOrders(r, { order_no: c }); done(close, 'Đã lưu số container ' + c);
+        };
+      });
+    },
     cost(route) {
       const cats = Store.all('cost_category').filter(c => c.driver_app !== 'Không');
       const thisYm = U.today().slice(0, 7), prevYm = U.addMonths(thisYm, -1), salSum = l => l.reduce((s, r) => s + U.num(r.amount), 0);
@@ -306,22 +339,23 @@
         <div class="f" data-cost><label>Hình thức</label><select name="pm">${advLeft() > 0 ? `<option value="Trừ vào tạm ứng" selected>Trừ vào tạm ứng (còn ${U.money(advLeft())} đ)</option>` : ''}<option>Tài xế ứng trước</option><option>Đề nghị tạm ứng</option></select></div></div>
         <div data-sal hidden><div class="f"><label>Trừ vào lương tháng</label><select name="sm">${[thisYm, prevYm].map(m => `<option value="${m}">Tháng ${m.slice(5)}/${m.slice(0, 4)}</option>`).join('')}</select></div>
         <div class="card" style="margin:0 0 14px"><div class="t"><span>Đã ứng, chưa trừ lương</span><b class="amt">${U.money(salSum(Store.openSalaryAdvances(S.driver_id)))} đ</b></div><div class="m">Đang chờ duyệt / chờ chi: ${U.money(salSum(salWait))} đ. Tiền ứng chỉ trừ vào lương sau khi văn phòng đã chi.</div></div></div>
-        <div data-ch hidden><div class="f"><label>Container / đơn hàng</label><select name="od">${ords.map(o => `<option value="${o.id}" ${o.id === ordSel ? 'selected' : ''}>${esc(o.order_no)} · ${esc(Store.label('customer', o.customer_id))} · ${U.date(o.pickup_date)}</option>`).join('')}<option value="" ${ordSel ? '' : 'selected'}>Nhập số container khác…</option></select></div>
+        <div data-cost><div class="f"><label>Đơn hàng</label><select name="od">${ords.map(o => `<option value="${o.id}" ${o.id === ordSel ? 'selected' : ''}>${esc(Store.orderName(o))} · ${esc(Store.label('customer', o.customer_id))} · ${U.date(o.pickup_date)}</option>`).join('')}<option value="" ${ordSel ? '' : 'selected'}>— Không có trong danh sách —</option></select></div>
         <div data-man><div class="f"><label>Số container</label><input name="cont" autocapitalize="characters" placeholder="VD: EISU8359506"></div><div class="f"><label>Khách hàng (nếu biết)</label><select name="cust"><option value="">— Văn phòng chọn khi duyệt —</option>${Store.all('customer').map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div></div>
         <div class="f" data-inv><label>Số hoá đơn (nếu có)</label><input name="inv"></div></div>
-        <div data-cost>${routeSelect(route)}</div>
+        <div data-rt>${routeSelect(route)}</div>
         <div class="f"><label>Nội dung</label><textarea name="desc" rows="2" placeholder="VD: Vé BOT Pháp Vân, bốc xếp tại kho..."></textarea></div>
         <div data-cost>${photo()}</div><button class="btn">Gửi đề nghị</button></form>`, (root, close) => {
         // Chọn "Ứng lương": ẩn hình thức / chuyến / ảnh, hiện tháng lương sẽ trừ
         const form = $('#f', root); const isSal = () => form.cat.value === 'luong';
+        const routeOf = id => id && myRoutes().find(r => r.status !== 'Hủy' && (r.order_ids || []).includes(id)); // đã chọn đơn thì tự biết chuyến
         const itemOf = () => Store.COST_ITEMS.find(([n]) => form.cat.value === 'item:' + n);
-        const sync = () => { const on = isSal(); $$('[data-cost]', form).forEach(x => { x.hidden = on; }); $$('[data-sal]', form).forEach(x => { x.hidden = !on; }); const it = itemOf(), ch = !!it && it[1] === Store.CHI_HO; $('[data-ch]', form).hidden = !ch; $('[data-man]', form).hidden = !!form.od.value; $('[data-inv]', form).hidden = !ch || !/nâng|hạ/i.test(it[0]); form.desc.placeholder = on ? 'Lý do ứng lương (không bắt buộc)' : 'VD: Vé BOT Pháp Vân, bốc xếp tại kho...'; };
+        const sync = () => { const on = isSal(); $$('[data-cost]', form).forEach(x => { x.hidden = on; }); $$('[data-sal]', form).forEach(x => { x.hidden = !on; }); const it = itemOf(), ch = !!it && it[1] === Store.CHI_HO; $('[data-man]', form).hidden = !ch || !!form.od.value; $('[data-rt]', form).hidden = on || !!routeOf(form.od.value); $('[data-inv]', form).hidden = !ch || !/nâng|hạ/i.test(it[0]); form.desc.placeholder = on ? 'Lý do ứng lương (không bắt buộc)' : 'VD: Vé BOT Pháp Vân, bốc xếp tại kho...'; };
         form.addEventListener('change', sync); sync();
         form.onsubmit = async e => {
           e.preventDefault(); const f = new FormData(e.target); const amt = U.num(f.get('amt')); if (!amt) return toast('Nhập số tiền');
           if (!form.cat.value) return toast('Chọn khoản chi');
-          const it = itemOf(), ch = !!it && it[1] === Store.CHI_HO, od = ch && f.get('od') ? ords.find(o => o.id === f.get('od')) : null, cont = od ? od.order_no : ch ? String(f.get('cont') || '').trim().toUpperCase() : '';
-          if (ch && !cont && /nâng|hạ/i.test(it[0])) return toast('Nhập số container');
+          const it = itemOf(), ch = !!it && it[1] === Store.CHI_HO, od = !isSal() && f.get('od') ? ords.find(o => o.id === f.get('od')) : null, cont = od ? od.order_no || '' : ch ? String(f.get('cont') || '').trim().toUpperCase() : '';
+          if (ch && !od && !cont && /nâng|hạ/i.test(it[0])) return toast('Nhập số container');
           if (isSal()) {
             const sm = f.get('sm');
             ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: '', category_id: '', amount: amt, pay_method: Store.SALARY_ADVANCE, salary_month: sm, description: f.get('desc') || 'Ứng lương tháng ' + sm.slice(5) + '/' + sm.slice(0, 4), image: '', status: 'Chờ duyệt', approver: '' });
@@ -329,7 +363,7 @@
           }
           const adv = f.get('pm') === 'Trừ vào tạm ứng' ? Store.pickAdvance(S.driver_id, amt) : null;
           if (f.get('pm') === 'Trừ vào tạm ứng' && !adv) return toast('Không còn tiền tạm ứng');
-          ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: adv ? adv.id : '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: f.get('route'), category_id: it || f.get('cat') === 'khac' ? '' : f.get('cat'), item: it ? it[0] : '', charge: it ? it[1] : 'Chi phí xe', order_id: od ? od.id : '', cont_no: cont, customer_id: od ? od.customer_id : ch ? f.get('cust') : '', inv_no: ch && /nâng|hạ/i.test(it[0]) ? String(f.get('inv') || '').trim() : '', amount: amt, pay_method: f.get('pm'), description: f.get('desc') || (it ? it[0] + (cont ? ' ' + cont : '') : Store.label('cost_category', f.get('cat')) || 'Chi phí khác'), image: (await photoVal(root)), status: 'Chờ duyệt', approver: '' });
+          ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: adv ? adv.id : '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: (routeOf(od && od.id) || { id: f.get('route') }).id, category_id: it || f.get('cat') === 'khac' ? '' : f.get('cat'), item: it ? it[0] : '', charge: it ? it[1] : 'Chi phí xe', order_id: od ? od.id : '', cont_no: cont, customer_id: od ? od.customer_id : ch ? f.get('cust') : '', inv_no: ch && /nâng|hạ/i.test(it[0]) ? String(f.get('inv') || '').trim() : '', amount: amt, pay_method: f.get('pm'), description: f.get('desc') || (it ? it[0] + (cont ? ' ' + cont : '') : Store.label('cost_category', f.get('cat')) || 'Chi phí khác'), image: (await photoVal(root)), status: 'Chờ duyệt', approver: '' });
           done(close, adv ? `Đã gửi — trừ vào tạm ứng ${adv.code}, còn ${U.money(Store.advanceUse(adv).remain)} đ` : 'Đã gửi đề nghị — chờ duyệt');
         };
       });
@@ -414,12 +448,13 @@
     route() {
       const locs = Store.all('location');
       const opt = locs.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join('');
-      sheet('Tạo chuyến mới', `<form id="f"><div class="f"><label>Loại chuyến</label><select name="t"><option>Chuyến có hàng</option><option>Chuyến rỗng</option></select></div>
-        <div class="f"><label>Điểm đầu</label><select name="a" required><option value=""></option>${opt}</select></div><div class="f"><label>Điểm cuối</label><select name="b" required><option value=""></option>${opt}</select></div>
+      sheet('Tạo chuyến mới', `<form id="f"><div class="f"><label>Loại chuyến</label><select name="t"><option value="Xuất">Hàng xuất (đóng hàng)</option><option value="Nhập">Hàng nhập (rút hàng)</option><option value="Rỗng">Chuyến rỗng</option></select></div>
+        <div class="f"><label data-l="0"></label><select name="a" required><option value=""></option>${opt}</select></div><div class="f" data-m><label data-l="1"></label><input name="m" list="rl" autocomplete="off" placeholder="Tên kho / nhà máy"><datalist id="rl">${locs.map(l => `<option value="${esc(l.name)}">`).join('')}</datalist></div><div class="f"><label data-l="2"></label><select name="b" required><option value=""></option>${opt}</select></div>
         <div class="f"><label>Ngày</label><input type="date" name="d" value="${U.today()}"></div><button class="btn">Tạo chuyến</button></form>`, (root, close) => {
+        const pts = () => { const n = Store.pointNames($('#f', root).t.value); $$('[data-l]', root).forEach(x => { x.textContent = `${+x.dataset.l + 1}. ${n[x.dataset.l]}`; }); $('[data-m]', root).hidden = !n[1]; }; $('#f', root).t.onchange = pts; pts();
         $('#f', root).onsubmit = async e => {
           e.preventDefault(); const f = new FormData(e.target);
-          ins('route', { code: Store.nextCode('route', 'CX'), type: f.get('t'), status: 'Chưa bắt đầu', approve: 'Chưa phê duyệt', vehicle_id: S.vehicle_id, driver_id: S.driver_id, order_ids: [], from_location: f.get('a'), to_location: f.get('b'), pickup_date: f.get('d') });
+          ins('route', { code: Store.nextCode('route', 'CX'), type: f.get('t') === 'Rỗng' ? 'Chuyến rỗng' : 'Chuyến có hàng', move_type: f.get('t'), stuff_place: f.get('t') === 'Rỗng' ? '' : String(f.get('m') || '').trim(), status: 'Chưa bắt đầu', approve: 'Chưa phê duyệt', vehicle_id: S.vehicle_id, driver_id: S.driver_id, order_ids: [], from_location: f.get('a'), to_location: f.get('b'), pickup_date: f.get('d') });
           tab = 'trips'; sub = 'active'; done(close, 'Đã tạo chuyến');
         };
       });

@@ -209,13 +209,36 @@
   const sameCont = (o, no, date) => plateKey(no) && plateKey(o.order_no) === plateKey(no) && dayDiff(dOf(o) || U.today(), date || U.today()) <= 15;
   const live = id => { const o = id && S().get('order', id); return !!o && !o._deleted; };
   // Nhập từ file Excel: đơn trùng container với khoản tài xế đã gửi thì gộp, không tính hai lần
-  const mergeApp = (o, user) => { linkApp(o, user); if (appRecs(o).length) syncChiho(o, user); };
+  const mergeApp = (o, user) => { absorbQuick(o, user); linkApp(o, user); if (appRecs(o).length) syncChiho(o, user); };
   // Đơn nhập sau khi tài xế đã gửi chi phí: gắn theo số container (lệch tối đa 15 ngày); đổi khách trên đơn thì đổi theo
   function linkApp(o, user) {
     const st = S();
     st.all('chi_ho').filter(c => c.cost_request_id && !live(c.order_id) && sameCont(o, c.cont_no, c.date)).forEach(c => { st.update('chi_ho', c.id, { order_id: o.id, customer_id: o.customer_id, invoice_ref: c.invoice_ref || o.invoice_ref || '' }, user); st.update('cost_request', c.cost_request_id, { order_id: o.id, customer_id: o.customer_id }, user); });
-    appRecs(o).filter(c => c.customer_id !== o.customer_id).forEach(c => st.update('chi_ho', c.id, { customer_id: o.customer_id }, user));
+    appRecs(o).filter(c => (o.customer_id && c.customer_id !== o.customer_id) || (o.order_no && c.cont_no !== o.order_no)).forEach(c => st.update('chi_ho', c.id, { customer_id: o.customer_id || c.customer_id, cont_no: o.order_no || c.cont_no }, user));
   }
+  // Nhập container hàng loạt (Excel / nhập nhanh) mà container đó đã có đơn giao tài xế: gộp vào đơn mới, không để hai đơn
+  function absorbQuick(o, user) {
+    const st = S(); if (!o || !o.order_no) return 0;
+    const qs = st.all('order').filter(q => q.id !== o.id && q.quick && !num(q.freight) && (!q.vehicle_id || !o.vehicle_id || q.vehicle_id === o.vehicle_id) && sameCont(o, q.order_no, dOf(q)));
+    qs.forEach(q => {
+      const p = {}; ['name', 'driver_note', 'accepted_by', 'accepted_at', 'stuff_place'].forEach(k => { if (q[k] && !o[k]) p[k] = q[k]; }); if (Object.keys(p).length) st.update('order', o.id, p, user);
+      ['cost_request', 'chi_ho', 'document'].forEach(c => st.all(c).filter(r => r.order_id === q.id && (c !== 'chi_ho' || r.cost_request_id)).forEach(r => st.update(c, r.id, { order_id: o.id }, user)));
+      st.all('route').filter(r => (r.order_ids || []).includes(q.id)).forEach(r => st.update('route', r.id, { order_ids: r.order_ids.map(i => i === q.id ? o.id : i) }, user));
+      st.all('chi_ho').filter(r => r.order_id === q.id).forEach(r => st.remove('chi_ho', r.id, user)); st.remove('order', q.id, user);
+    });
+    return qs.length;
+  }
+  // Giữ chuyến và đơn khớp nhau (chuyến 1 đơn, chưa xong): đơn có điểm nào thì chuyến theo điểm đó;
+  // đơn chưa gán xe / tài xế thì nhận theo chuyến (thiếu xe thì App không cập nhật được trạng thái đơn)
+  function syncRoute(r, user) {
+    const st = S(); if (!r || r._deleted || ['Hoàn thành', 'Hủy'].includes(r.status)) return;
+    const os = (r.order_ids || []).map(i => st.get('order', i)).filter(o => o && !o._deleted);
+    os.forEach(o => { if (!o.vehicle_id && r.vehicle_id) st.update('order', o.id, { vehicle_id: r.vehicle_id, driver_id: o.driver_id || r.driver_id || '' }, user); });
+    if (os.length !== 1) return; const o = os[0], p = {};
+    [['from_location', 'pickup_location'], ['stuff_place', 'stuff_place'], ['to_location', 'drop_location'], ['move_type', 'move_type']].forEach(([a, b]) => { if (o[b] && r[a] !== o[b]) p[a] = o[b]; });
+    if (Object.keys(p).length) st.update('route', r.id, p, user);
+  }
+  const syncRoutesOf = (o, user) => { if (o && !o._deleted) S().all('route').filter(r => (r.order_ids || []).includes(o.id)).forEach(r => syncRoute(r, user)); };
   const orderFor = r => { const o = r.order_id && S().get('order', r.order_id); return o && !o._deleted ? o : S().all('order').find(x => x.status !== 'Hủy' && sameCont(x, r.cont_no, r.date)); };
   // Đề nghị chi phí "Chi hộ khách" đã duyệt -> 1 bản ghi Chi hộ; bỏ duyệt / xoá / đổi sang chi phí xe -> gỡ (trừ khi khách đã trả)
   function syncRequest(r, user) {
@@ -271,5 +294,5 @@
     return n;
   }
 
-  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, orderFor, chihoOfOrder, stampInvoiceNo, plateKey, nameKey };
+  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, orderFor, chihoOfOrder, stampInvoiceNo, plateKey, nameKey };
 })(window);

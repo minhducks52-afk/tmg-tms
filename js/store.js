@@ -301,6 +301,12 @@
         if (Cloud.onError) Cloud.onError('Máy chủ từ chối lưu ' + o.col + ': ' + error.message);
       }
     },
+    // Hỏi máy chủ bản mới nhất của 1 bản ghi; không còn quyền xem / đã xoá thì gỡ bản trên máy, trả về null
+    async fetchOne(c, id) {
+      const { data, error } = await Cloud.client.from('tmg_records').select('col,id,data').eq('col', c).eq('id', id);
+      if (error) throw new Error(isNetErr(error) ? 'Cần có mạng để tiếp nhận đơn' : error.message);
+      applyRemote(data || [], data && data.length ? [] : [{ col: c, id }]); return data && data[0] ? Object.assign({}, data[0].data, { id }) : null;
+    },
     async download(ref) {
       if (!Cloud.client || !Cloud.user) return '';
       try {
@@ -565,7 +571,7 @@
     cloud: Cloud,
     actor: null, // App tài xế đặt tên tài xế ở đây để nhật ký ghi đúng người
     userName() { if (Store.actor) return Store.actor; const s = Store.session(); return s ? s.name : 'Hệ thống'; },
-    label(c, id, field) { const r = id && Store.get(c, id); if (!r) return ''; return r[field || 'name'] || r.plate || r.code || ''; },
+    label(c, id, field) { const r = id && Store.get(c, id); if (!r) return ''; return r[field || 'name'] || (c === 'order' && r.name) || r.plate || r.code || ''; },
     // HTML ảnh: tham chiếu IndexedDB được nạp tự động
     img(v, attrs = '') { if (!v) return ''; return Files.isRef(v) ? `<img data-file="${U.esc(v)}" ${attrs}>` : `<img src="${U.esc(v)}" ${attrs}>`; },
     onChange: null
@@ -656,6 +662,13 @@
   Store.costName = r => Store.isSalaryAdvance(r) ? 'Ứng lương' : r.item || Store.label('cost_category', r.category_id);
   // Nội dung ghi nhật ký khi xoá đề nghị chi phí
   Store.costLog = (r, why) => [r.code, Store.costName(r) || 'Chi phí', U.money(r.amount) + ' đ', r.cont_no, why && 'Lý do: ' + why].filter(Boolean).join(' · ');
+  // Đơn khởi tạo nhanh có tên, số container có thể bổ sung sau
+  Store.orderName = o => !o ? '' : [o.name, o.order_no].filter(Boolean).join(' · ') || o.code || '';
+  // Tên 3 điểm của tuyến theo loại hàng. Xuất: lấy rỗng -> kho đóng -> hạ; Nhập: lấy hàng -> rút hàng -> trả rỗng
+  Store.pointNames = move => ({ 'Nhập': ['Điểm lấy hàng', 'Điểm rút hàng', 'Nơi trả rỗng'], 'Rỗng': ['Nơi lấy rỗng', '', 'Nơi hạ rỗng'], 'Nội địa': ['Điểm lấy hàng', 'Điểm dừng', 'Điểm trả hàng'] }[move] || ['Nơi lấy rỗng', 'Kho đóng hàng', 'Điểm hạ']);
+  Store.pointsOf = (move, a, b, c) => { const n = Store.pointNames(move); return [[n[0], Store.label('location', a)], [n[1] || 'Kho hàng', b || ''], [n[2], Store.label('location', c)]].filter((x, i) => i !== 1 || n[1] || x[1]); };
+  // Tuyến của chuyến: chuyến 1 đơn thì lấy theo đơn (văn phòng sửa đơn là App đổi theo), điểm nào đơn chưa có thì lấy ở chuyến
+  Store.routePoints = (r, orders) => { const o = orders && orders.length === 1 ? orders[0] : {}; return Store.pointsOf(o.move_type || r.move_type || (r.type === 'Chuyến rỗng' ? 'Rỗng' : ''), o.pickup_location || r.from_location, o.stuff_place || r.stuff_place, o.drop_location || r.to_location); };
   Store.DEL_WAIT = 'Chờ duyệt xoá';
   // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
   Store.CHI_HO = 'Chi hộ khách';

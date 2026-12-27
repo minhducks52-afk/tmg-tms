@@ -131,8 +131,8 @@ begin
       if new.col in ('vehicle', 'driver', 'salary', 'order') then raise exception 'Tài xế không được tạo mục này'; end if;
     else
       keys := case new.col
-        when 'route' then array['status', 'km_start', 'actual_start', 'km_end', 'km_actual', 'actual_end', 'drop_date', 'note', 'updated_at', 'updated_by']
-        when 'order' then array['status', 'drop_date', 'updated_at', 'updated_by']
+        when 'route' then array['status', 'km_start', 'actual_start', 'km_end', 'km_actual', 'actual_end', 'drop_date', 'note', 'cont_no', 'updated_at', 'updated_by']
+        when 'order' then array['status', 'drop_date', 'order_no', 'accepted_by', 'accepted_at', 'updated_at', 'updated_by']
         when 'vehicle' then array['state', 'odometer', 'updated_at', 'updated_by']
         -- đề nghị chi phí của chính mình: chưa duyệt thì được xoá (vào thùng rác), đã duyệt thì chỉ được gửi yêu cầu xoá
         when 'cost_request' then case when (od->>'driver_id') is distinct from public.tmg_driver() then '{}'::text[]
@@ -184,7 +184,8 @@ create trigger tmg_before_write before insert or update on public.tmg_records fo
 -- Bản rút gọn đơn hàng cho App tài xế: không có cước, phụ phí, doanh thu
 create or replace function public.tmg_order_brief(d jsonb) returns jsonb language sql immutable as $$
   select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) from jsonb_each(d)
-  where key in ('code', 'order_no', 'customer_id', 'vehicle_id', 'driver_id', 'status', 'pickup_date', 'drop_date', '_deleted')
+  where key in ('code', 'order_no', 'customer_id', 'vehicle_id', 'driver_id', 'status', 'pickup_date', 'drop_date', '_deleted',
+    'name', 'pickup_location', 'drop_location', 'stuff_place', 'cont_size', 'move_type', 'driver_note')
 $$;
 create or replace function public.tmg_after_write() returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -195,6 +196,20 @@ begin
   if new.col = 'order' then
     insert into public.tmg_records (col, id, data) values ('order_lite', new.id, public.tmg_order_brief(new.data))
       on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
+  end if;
+  if new.col = 'route' and public.tmg_role() = 'driver' and jsonb_typeof(new.data->'order_ids') = 'array' then
+    -- Tài xế tiếp nhận đơn (tạo chuyến cho đơn văn phòng vừa giao)
+    if tg_op = 'INSERT' then
+      update public.tmg_records o set data = o.data || jsonb_build_object('status', case new.data->>'status' when 'Đang chạy' then 'Đang vận chuyển' when 'Hoàn thành' then 'Hoàn thành' else 'Chờ nhận hàng' end, 'accepted_by', public.tmg_driver_name(),
+          'accepted_at', left(coalesce(new.data->>'created_at', ''), 16), 'updated_at', coalesce(new.data->'created_at', '""'::jsonb), 'updated_by', coalesce(new.data->'created_by', '""'::jsonb))
+        where o.col = 'order' and new.data->'order_ids' ? o.id and o.data->>'vehicle_id' = new.data->>'vehicle_id' and o.data->>'status' = 'Chờ tài xế xác nhận';
+    end if;
+    -- Tài xế báo số container: chỉ điền khi đơn chưa có số, hoặc sửa lại số do chính tài xế báo
+    if coalesce(new.data->>'cont_no', '') <> '' and new.data->>'cont_no' is distinct from old.data->>'cont_no' and jsonb_array_length(new.data->'order_ids') = 1 then
+      update public.tmg_records o set data = o.data || jsonb_build_object('order_no', new.data->'cont_no', 'updated_at', coalesce(new.data->'updated_at', '""'::jsonb), 'updated_by', coalesce(new.data->'updated_by', '""'::jsonb))
+        where o.col = 'order' and new.data->'order_ids' ? o.id and o.data->>'vehicle_id' = new.data->>'vehicle_id'
+          and (coalesce(o.data->>'order_no', '') = '' or o.data->>'order_no' = old.data->>'cont_no');
+    end if;
   end if;
   -- Tài xế bắt đầu / hoàn thành chuyến -> máy chủ cập nhật các đơn trong chuyến (tài xế không ghi trực tiếp vào đơn hàng)
   if new.col = 'route' and public.tmg_role() = 'driver' and tg_op = 'UPDATE' and new.data->>'status' in ('Đang chạy', 'Hoàn thành')
@@ -235,7 +250,7 @@ revoke all on function public._tmg_new_auth_user(text, text) from public, anon, 
 
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 4,
+    'ok', true, 'version', 5,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email)
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()
