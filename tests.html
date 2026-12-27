@@ -91,7 +91,7 @@
       eq(SA.settings().company, v1.settings.company, 'Thiết lập công ty');
     });
     await t('Nâng cấp v1 → v2: số liệu doanh thu/chi phí giữ nguyên', () => {
-      const f = SA.finance({}); eq({ rev: f.revenue, cost: f.cost }, expected);
+      const f = SA.finance({ basic: true }); eq({ rev: f.revenue, cost: f.cost }, expected); // so dữ liệu gốc: chưa gồm lương, dầu ước tính
     });
     await t('Nâng cấp v1 → v2: ảnh chuyển sang IndexedDB và đọc lại được', async () => {
       const r = SA.get('cost_request', v1.cost_request[0].id);
@@ -709,7 +709,7 @@
       SA.insert('fuel_stock', { vehicle_id: v.id, month: '2033-03', open_l: 10, close_l: 100 }); SA.insert('route_fuel', { code: 'NL-1', date: ym + '-02', vehicle_id: v.id, fuel_type: 'Dầu Diesel 0,05S-II', liters: 200, price: 20000, total: 4000000 }); SA.insert('route_fuel', { code: 'NL-2', date: ym + '-20', vehicle_id: v.id, fuel_type: 'Khí thải Ure', liters: 20, price: 10000, total: 200000 });
       const mk = (n, d, x) => SA.insert('order', Object.assign({ code: n, name: n, status: 'Hoàn thành', customer_id: cu.id, vehicle_id: v.id, pickup_date: ym + d, drop_date: ym + d }, x)), o1 = mk('DAU-1', '-03'), o2 = mk('DAU-2', '-09'); mk('DAU-3', '-10', { status: 'Đang vận chuyển', fuel_l: 500, fuel_price: 20000 });
       SA.insert('route', { code: 'CX-DAU', status: 'Hoàn thành', vehicle_id: v.id, order_ids: [o1.id], km_actual: 400, pickup_date: ym + '-03' });
-      eq([G().open, G().carried, G().fillL, G().noFuel, G().diff], [100, true, 200, 2, null], 'Đầu kỳ lấy từ cuối tháng trước');
+      eq([G().open, G().carried, G().fillL, G().noFuel, G().diff], [100, true, 200, 1, null], 'Đầu kỳ lấy từ cuối tháng trước');
       // Tính dầu theo định mức 400 km × 30 = 120 lít; đơn 2 nhập theo tiền
       await openRec('order', o1.id); await clickAct('setFuel'); eq(q3('#fu').elements.p.value, '20.000', 'Giá lần đổ gần nhất'); q3('#fuS').click(); q3('#fu').requestSubmit(); await sleep(60); eq([SA.get('order', o1.id).fuel_l, SA.get('order', o1.id).fuel_cost], [120, 2400000]);
       await openRec('order', o2.id); await clickAct('setFuel'); const f = q3('#fu').elements; f.m.value = '2600000'; f.m.dispatchEvent(new WA.Event('input')); eq(f.l.value, '130'); q3('#fu').requestSubmit(); await sleep(60);
@@ -718,7 +718,8 @@
       q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/fuel_track'; await sleep(80); const m = q3('#ftm'); m.value = ym; m.dispatchEvent(new WA.Event('change')); await sleep(60); q3('[data-k="' + v.id + '"]').click(); await sleep(40);
       q3('#fk').elements.close_l.value = '999'; q3('#fk').requestSubmit(); ok(/không thể lớn hơn/.test(q3('#fkE').textContent)); q3('#fk').elements.close_l.value = '20'; q3('#fk').requestSubmit(); await sleep(80);
       eq([G().used, G().diff, G().diffM, G('2033-05').open], [280, 30, 600000, 20]); q3('[data-v="' + v.id + '"]').click(); await sleep(60); const txt = d3.querySelector('.content').innerText; ok(/Xe hao hơn tính/.test(txt) && /DAU-1/.test(txt) && !/DAU-3/.test(txt), 'Trang theo dõi dầu');
-      eq(SA.finance({}).cost - cost0, 4200000, 'Dầu tính trên đơn không được cộng vào chi phí');
+      eq(SA.finance({}).cost - cost0, 5200000, 'Chi phí = dầu ước tính 5.000.000 + ure 200.000, không cộng thêm phiếu đổ diesel');
+      SA.saveSettings({ fuel_basis: 'Theo phiếu đổ dầu' }); const byFill = SA.finance({ vehicle: v.id }).cost; SA.saveSettings({ fuel_basis: '' }); eq([byFill, SA.finance({ vehicle: v.id }).cost], [4200000, 5200000], 'Chọn theo phiếu đổ');
       SA.all('order').filter(o => o.vehicle_id === v.id).forEach(o => SA.remove('order', o.id)); SA.all('route').filter(o => o.vehicle_id === v.id).forEach(o => SA.remove('route', o.id)); SA.all('route_fuel').filter(o => o.vehicle_id === v.id).forEach(o => SA.remove('route_fuel', o.id)); SA.remove('vehicle', v.id); ok(!A.errors.length, A.errors.join('\n'));
     });
 
@@ -751,6 +752,42 @@
       // Bổ sung neo cont sau khi đã ghi doanh thu: sửa doanh thu cũ, không tạo thêm
       await openRec('order', o.id); await clickAct('setFreight'); type('anchor_fee', '700000'); q3('#fr').requestSubmit(); await sleep(100); eq(SA.all('revenue').filter(r => r.order_id === o.id).map(r => r.amount), [4700000]);
       login('admin'); [a, b].forEach(r => { SA.remove('cost_request', r.id); WA.TMG_BK.syncRequest(SA.get('cost_request', r.id)); }); SA.all('revenue').filter(r => r.order_id === o.id).forEach(r => SA.remove('revenue', r.id)); SA.remove('order', o.id); await sleep(150); WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
+    await t('Lãi lỗ có lương tài xế và dầu ước tính: lương chuyến theo chuyến, lương cố định chia theo ngày, không tính đôi', async () => {
+      login('admin'); const cu = SA.all('customer')[0], v = SA.insert('vehicle', { plate: '99L-LUONG.1', fuel_norm: 40 }), d = SA.insert('driver', { code: 'TXL', name: 'Tài Lương', phone: '0999', vehicle_id: v.id, base_salary: 12000000, salary_from: '2020-04-11', salary_to: '2020-06-15', active: 'Có' }), W = (from, to) => { const f = SA.finance({ from, to, vehicle: v.id }), s = c => f.rows.filter(r => r.kind === 'cost' && r.cat === c).reduce((a, r) => a + r.amount, 0); return [s('Lương chuyến'), s('Lương cố định'), s('Dầu ước tính theo chuyến'), f.cost, f.profit]; };
+      // Tháng 4 (30 ngày) từ ngày 11 = 20 ngày = 8 triệu; tháng 5 đủ 12 triệu; tháng 6 nghỉ ngày 15 = 6 triệu
+      eq([W('2020-04-01', '2020-04-30')[1], W('2020-05-01', '2020-05-31')[1], W('2020-06-01', '2020-06-30')[1], W('2020-07-01', '2020-07-31')[1], W('2020-04-11', '2020-04-12')[1], W('2020-03-01', '2020-07-31')[1]], [8000000, 12000000, 6000000, 0, 800000, 26000000]);
+      const o = SA.insert('order', { code: 'LL-1', name: 'Lãi lỗ', status: 'Hoàn thành', customer_id: cu.id, vehicle_id: v.id, driver_id: d.id, pickup_date: '2020-04-15', drop_date: '2020-04-15', freight: 10000000, vat: '8%', trip_wage: 800000 }); WA.TMG_BK.syncOrder(o);
+      SA.insert('route', { code: 'CX-LL', status: 'Hoàn thành', vehicle_id: v.id, driver_id: d.id, order_ids: [o.id], km_actual: 100, pickup_date: '2020-04-15', drop_date: '2020-04-15' }); SA.insert('route_fuel', { code: 'NL-LL', date: '2020-04-16', vehicle_id: v.id, fuel_type: 'Dầu Diesel 0,05S-II', liters: 500, price: 20000, total: 10000000 });
+      const ref = U.num(SA.settings().fuel_price), M = ['2020-04-01', '2020-04-30']; eq(SA.orderFuel(SA.get('order', o.id)), ref ? { l: 40, money: 40 * ref, auto: true } : null, 'Chưa nhập dầu thì tự tính km × định mức');
+      SA.update('order', o.id, { fuel_l: 45, fuel_price: 20000, fuel_cost: 900000 }); eq(W(...M), [800000, 8000000, 900000, 9700000, 10800000 - 9700000]);
+      WA.location.hash = '#/p/rpt_vehicle/' + v.id; await sleep(80); const f1 = q3('#f1'), f2 = q3('#f2'); f1.value = M[0]; f1.dispatchEvent(new WA.Event('change')); f2.value = M[1]; f2.dispatchEvent(new WA.Event('change')); await sleep(60); const txt = d3.querySelector('.content').innerText; ok(['8.800.000', '900.000', '9.700.000', '1.100.000', '20 ngày'].every(x => txt.includes(x)), 'Trang lãi lỗ theo đầu xe');
+      // Có bảng lương thì theo bảng lương; đã nhập khoản mục Lương ở chi phí vận hành thì không cộng thêm
+      const s = SA.insert('salary', { code: 'BL-LL', driver_id: d.id, month: '2020-05', status: 'Đã xác nhận', base: 12000000, allowance: 500000, trip_salary: 1000000 }); eq(W('2020-05-01', '2020-05-31').slice(0, 2), [1000000, 12500000]);
+      const c = SA.insert('cost_category', { name: 'Lương tài xế' }), op = SA.insert('op_cost', { date: '2020-05-01', vehicle_id: v.id, category_id: c.id, amount: 9000000, period: 'Một lần' }); eq([W('2020-05-01', '2020-05-31')[3], W(...M)[3]], [9000000, 9700000], 'Tính đôi lương');
+      // App tài xế không được cộng lương / dầu ước tính vào ô Chi phí
+      eq(SA.finance({ from: M[0], to: M[1], vehicle: v.id, basic: true }).cost, 10000000);
+      WA.TMG_BK.dropTrips(o); [['order', o], ['salary', s], ['op_cost', op], ['cost_category', c], ['driver', d], ['vehicle', v]].forEach(([k, r]) => SA.remove(k, r.id)); SA.all('revenue').filter(r => r.order_id === o.id).forEach(r => SA.remove('revenue', r.id)); SA.all('route_fuel').filter(r => r.vehicle_id === v.id).forEach(r => SA.remove('route_fuel', r.id)); ok(!A.errors.length, A.errors.join('\n'));
+    });
+
+    await t('Đơn hàng theo khách: thu cước và chi hộ riêng trên cùng một dòng, đã xuất hoá đơn chưa', async () => {
+      WA.confirm = () => true; login('admin'); const cu = SA.insert('customer', { code: 'KH-SO', name: 'Khách Sổ' }), td = U.today(), v = drv.vehicle_id, mk = (n, x) => { const o = SA.insert('order', Object.assign({ code: n, name: n, booking: 'BK-' + n, order_no: 'TSTU60606' + n.slice(-2), status: 'Hoàn thành', customer_id: cu.id, vehicle_id: v, driver_id: drv.id, pickup_date: td, drop_date: td, freight: 1000000, anchor_fee: 200000, vat: '10%' }, x)); WA.TMG_BK.syncOrder(o); return o; };
+      const o1 = mk('SK01', { lift_fee: 700000, lift_inv: 'N1' }), o2 = mk('SK02', { drop_fee: 300000 }); const cr = SA.insert('cost_request', { code: 'SK-VC', date: td, vehicle_id: v, driver_id: drv.id, item: 'Vé cổng', charge: 'Chi hộ khách', order_id: o1.id, customer_id: cu.id, amount: 50000, status: 'Kế toán đã duyệt' }); WA.TMG_BK.syncRequest(cr);
+      const wait = SA.insert('cost_request', { code: 'SK-CD', date: td, vehicle_id: v, driver_id: drv.id, item: 'Vé cổng', charge: 'Chi hộ khách', order_id: o1.id, customer_id: cu.id, amount: 77000, status: 'Chờ duyệt' }); WA.TMG_BK.syncRequest(wait);
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(40); WA.location.hash = '#/p/cust_ledger'; await sleep(80); const c = q3('#clc'); c.value = cu.id; c.dispatchEvent(new WA.Event('change')); await sleep(60);
+      const row = o => q3('#clt tr[data-id="' + o.id + '"]').innerText, left = () => SA.receivables().items.filter(x => x.customer === cu.id).reduce((a, x) => { a[x.t] = (a[x.t] || 0) + x.remain; return a; }, {});
+      ok(['BK-SK01', 'Neo cont', '1.320.000', 'Vé cổng: 50.000', '750.000', 'HĐ N1', 'Chưa xuất'].every(x => row(o1).includes(x)) && !row(o1).includes('77.000'), 'Dòng đơn hàng: ' + row(o1)); eq(left(), { revenue: 2640000, chi_ho: 1050000 });
+      // Khách trả cước đơn 1, chưa trả chi hộ
+      q3('[data-pay="' + o1.id + '|F"]').click(); await sleep(40); q3('#cd').requestSubmit(); await sleep(80); eq(left(), { revenue: 1320000, chi_ho: 1050000 }, 'Thu cước không được trừ vào chi hộ'); ok(/Đã thu/.test(row(o1)) && /Chưa thu/.test(row(o1)), 'Hai trạng thái trên cùng dòng');
+      // Trả một phần chi hộ, không cho nhập quá số nợ
+      q3('[data-pay="' + o1.id + '|C"]').click(); await sleep(40); const f = q3('#cd').elements; f.a.value = '900.000'; q3('#cd').requestSubmit(); ok(/Lớn hơn số còn nợ/.test(q3('#cdE').textContent)); f.a.value = '500.000'; q3('#cd').requestSubmit(); await sleep(80); eq(left(), { revenue: 1320000, chi_ho: 550000 }); ok(/Thu một phần/.test(row(o1)) && /còn 250.000/.test(row(o1)));
+      // Ghi hoá đơn
+      q3('[data-hd="' + o1.id + '"]').click(); await sleep(40); q3('#hd').elements.n.value = '0000456'; q3('#hd').requestSubmit(); await sleep(80); ok(/Đã xuất/.test(row(o1)) && /0000456/.test(row(o1))); eq([SA.get('order', o1.id).invoice_ref, SA.receivables().items.find(x => x.t === 'revenue' && x.order === o1.id).inv], ['0000456', '0000456']);
+      d3.querySelector('[data-f="hd"]').click(); await sleep(60); ok(!q3('#clt tr[data-id="' + o1.id + '"]') && q3('#clt tr[data-id="' + o2.id + '"]'), 'Lọc chưa xuất HĐ'); d3.querySelector('[data-f=""]').click(); await sleep(60);
+      // Chọn cả hai đơn thu hết chi hộ
+      const all = q3('#cla'); all.checked = true; all.dispatchEvent(new WA.Event('change')); await sleep(60); q3('#bpc').click(); await sleep(40); q3('#cd').requestSubmit(); await sleep(80); eq(left(), { revenue: 1320000, chi_ho: 0 });
+      [cr, wait].forEach(r => { SA.remove('cost_request', r.id); }); ['chi_ho', 'revenue', 'customer_payment'].forEach(k => SA.all(k).filter(r => r.customer_id === cu.id).forEach(r => SA.remove(k, r.id))); [o1, o2].forEach(o => SA.remove('order', o.id)); SA.remove('customer', cu.id); await sleep(150); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 
     await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {
@@ -825,7 +862,7 @@
     });
     await t('Khôi phục được file sao lưu định dạng cũ (v1)', async () => {
       const C = framesBox.lastChild; const SC = C.contentWindow.Store;
-      await SC.importJSON(v1Text); eq(SC.finance({}).cost, expected.cost);
+      await SC.importJSON(v1Text); eq(SC.finance({ basic: true }).cost, expected.cost);
       ok(SC.Files.isRef(SC.get('revenue', v1.revenue[0].id).image), 'Ảnh v1 chưa chuyển');
     });
     await t('Nâng cấp bị ngắt giữa chừng: lần mở sau tự hoàn tất từ bản sao lưu', async () => {

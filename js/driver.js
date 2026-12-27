@@ -121,7 +121,7 @@
     if (!S || !me() || !car()) { localStorage.removeItem(SKEY); S = null; Store.actor = null; return login(); }
     Store.actor = me().name; // nhật ký ghi đúng tên tài xế
     const ym = U.today().slice(0, 7); const [y, m] = ym.split('-').map(Number);
-    const fin = Store.finance({ from: ym + '-01', to: ym + '-' + new Date(y, m, 0).getDate(), vehicle: S.vehicle_id });
+    const fin = Store.finance({ from: ym + '-01', to: ym + '-' + new Date(y, m, 0).getDate(), vehicle: S.vehicle_id, basic: true });
     const trips = Store.all('route').filter(r => r.vehicle_id === S.vehicle_id && U.month(r.pickup_date) === ym && r.status !== 'Hủy').length;
     const nUpd = tab === 'money' ? 0 : updates().length;
     $('#app').innerHTML = `<div class="wrap">

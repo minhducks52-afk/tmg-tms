@@ -46,9 +46,9 @@
     f('drop_fee', 'Phí hạ (chi hộ, gồm VAT)', 'money', { list: false }),
     f('drop_inv', 'Số HĐ phí hạ', 'text', { list: false }),
     f('deposit', 'Cược cont / chi hộ khác', 'money', { list: false }),
-    f('invoice_ref', 'Số hóa đơn', 'text', { list: false }),
+    f('invoice_ref', 'Số hóa đơn', 'text', { list: false }), f('invoice_date', 'Ngày xuất hóa đơn', 'date', { list: false }),
     f('fuel_l', 'Dầu tính cho chuyến (lít)', 'num', { sum: true, list: false }), f('fuel_price', 'Giá dầu tính (đ/lít)', 'money', { list: false }),
-    f('fuel_cost', 'Tiền dầu tính', 'money', { sum: true, readonly: true, calc: r => { const c = Math.round(U.num(r.fuel_l) * U.num(r.fuel_price)); return c && Math.abs(c - U.num(r.fuel_cost)) <= U.num(r.fuel_price) * 0.01 ? r.fuel_cost : c || ''; }, hint: 'Chỉ để đối chiếu ở Theo dõi dầu, không cộng thêm vào chi phí (chi phí lấy theo phiếu đổ dầu)' }),
+    f('fuel_cost', 'Tiền dầu tính', 'money', { sum: true, readonly: true, calc: r => { const c = Math.round(U.num(r.fuel_l) * U.num(r.fuel_price)); return c && Math.abs(c - U.num(r.fuel_cost)) <= U.num(r.fuel_price) * 0.01 ? r.fuel_cost : c || ''; }, hint: 'Báo cáo lãi lỗ trừ tiền dầu theo số này. Để trống: tự tính km × định mức xe' }),
     f('trip_wage', 'Lương chuyến của tài xế', 'money', { sum: true, hint: 'Tài xế của đơn thấy số này trên App (chỉ thấy của mình). Chạy xong tự cộng vào bảng lương tháng. Để trống: tính theo định mức' }),
     f('base_wage', 'Lương cố định của tài xế (tháng)', 'money', { list: false, readonly: true, virtual: r => (Store.get('driver', r.driver_id) || {}).base_salary || '' }),
     f('driver_note', 'Dặn tài xế', 'textarea', { list: false, hint: 'Tài xế đọc được trên App' }),
@@ -69,7 +69,7 @@
       ['Chi hộ (khách trả lại, gồm VAT)', ['lift_fee', 'lift_inv', 'drop_fee', 'drop_inv', 'deposit']],
       ['Dầu tính cho chuyến (đối chiếu)', ['fuel_l', 'fuel_price', 'fuel_cost']],
       ['Lương tài xế', ['trip_wage']],
-      ['Hóa đơn & ghi chú', ['invoice_ref', 'note']]
+      ['Hóa đơn & ghi chú', ['invoice_ref', 'invoice_date', 'note']]
     ]
   });
 
@@ -270,7 +270,8 @@
     f('external', 'Là tài xế ngoài', 'select', { options: YN, def: 'Không' }),
     f('license_class', 'Bằng lái', 'select', { options: ['B2', 'C', 'D', 'E', 'FC', 'FE'] }), f('license_no', 'Giấy phép lái xe'),
     f('license_exp', 'Hạn GPLX', 'date'), f('id_no', 'Số CCCD'), f('birthday', 'Ngày sinh', 'date', { list: false }),
-    f('base_salary', 'Lương cơ bản', 'money', { list: false }),
+    f('base_salary', 'Lương cơ bản', 'money', { list: false, hint: 'Lương cố định 1 tháng. Báo cáo lãi lỗ chia theo ngày' }),
+    f('salary_from', 'Tính lương cố định từ ngày', 'date', { list: false, hint: 'Để trống: tính từ ngày tạo hồ sơ' }), f('salary_to', 'Nghỉ việc ngày', 'date', { list: false }),
     f('active', 'Kích hoạt', 'select', { options: YN, def: 'Có' })
   ]);
   def('vehicle_team', 'Đội tài xế', 'Tài xế', [f('name', 'Tên đội', 'text', { required: true }), f('leader_id', 'Đội trưởng', 'ref', { ref: 'driver' }), f('note', 'Ghi chú')]);
@@ -381,7 +382,7 @@
     { title: 'Báo cáo', icon: 'chart', items: [{ id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu - chi phí theo tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },
     { title: 'Tài xế', icon: 'user', items: ['driver', 'vehicle_team', 'advance_salary', 'time_sheet', 'salary', 'contract_salary', 'incident'] },
     { title: 'Xe', icon: 'car', items: ['vehicle', 'vehicle_group', 'contractor', 'trailer', 'container', 'repair_ticket', 'accessory', 'vehicle_tire', 'assets'] },
-    { title: 'Khách hàng', icon: 'id', items: ['customer', 'project', 'contract', 'contact', 'customer_group'] },
+    { title: 'Khách hàng', icon: 'id', items: [{ id: 'cust_ledger', title: 'Đơn hàng theo khách', page: 'custLedger' }, 'customer', 'project', 'contract', 'contact', 'customer_group'] },
     { title: 'Định mức', icon: 'cash', items: ['road', 'road_schedule', 'price_quote', 'quota', 'fuel_quota', 'payroll', 'route_tolls'] },
     { title: 'Danh mục', icon: 'list', items: ['location', 'goods_type', 'cost_category', 'transportation_type', 'department'] },
     { title: 'Quản trị', icon: 'users', items: ['admin', 'role', 'activity_log', { id: 'trash', title: 'Thùng rác', page: 'trash' }] },
