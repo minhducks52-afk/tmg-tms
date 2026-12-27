@@ -124,6 +124,8 @@ declare
   keys text[];     -- các trường tài xế được sửa trên bản ghi đã có
 begin
   new.updated_at := now();
+  -- mã bản ghi chỉ gồm chữ, số và _ : . - (chặn gài mã độc vào màn hình văn phòng)
+  if new.id !~ '^[A-Za-z0-9_:.-]{1,80}$' or new.col !~ '^[a-z_]{1,40}$' then raise exception 'Mã bản ghi không hợp lệ'; end if;
   -- bản rút gọn đơn hàng: chỉ máy chủ tự ghi (xem tmg_order_lite)
   if new.col in ('order_lite', 'wage_lite') then
     if pg_trigger_depth() > 1 or current_setting('tmg.setup', true) = '1' then return new; end if;
@@ -206,7 +208,7 @@ create trigger tmg_before_write before insert or update on public.tmg_records fo
 
 -- ---------- Che doanh thu với tài xế ----------
 -- Bản rút gọn đơn hàng cho App tài xế: không có cước, phụ phí, doanh thu
-create or replace function public.tmg_order_brief(d jsonb) returns jsonb language sql immutable as $$
+create or replace function public.tmg_order_brief(d jsonb) returns jsonb language sql immutable set search_path = public as $$
   select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) from jsonb_each(d)
   where key in ('code', 'order_no', 'customer_id', 'vehicle_id', 'driver_id', 'status', 'pickup_date', 'drop_date', '_deleted',
     'name', 'pickup_location', 'drop_location', 'stuff_place', 'cont_size', 'move_type', 'driver_note')
@@ -273,7 +275,7 @@ language plpgsql security definer set search_path = public, auth, extensions as 
 declare uid uuid := gen_random_uuid(); em text := lower(trim(p_email));
 begin
   if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Email không hợp lệ: %', p_email; end if;
-  if length(coalesce(p_password, '')) < 4 then raise exception 'Mật khẩu / PIN tối thiểu 4 ký tự'; end if;
+  if length(coalesce(p_password, '')) < 6 then raise exception 'Mật khẩu / PIN tối thiểu 6 ký tự'; end if;
   if exists (select 1 from auth.users where lower(email) = em) then raise exception 'Email đã có tài khoản: %', em; end if;
   insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at, confirmation_token, recovery_token, email_change, email_change_token_new)
@@ -285,9 +287,19 @@ begin
 end $$;
 revoke all on function public._tmg_new_auth_user(text, text) from public, anon, authenticated;
 
+-- PIN tài xế: ít nhất 6 số, không dùng dãy quá dễ đoán. Văn phòng: ít nhất 8 ký tự
+create or replace function public._tmg_check_password(p_role text, p_password text) returns void language plpgsql immutable set search_path = public as $$
+begin
+  if p_role = 'driver' then
+    if length(coalesce(p_password, '')) < 6 then raise exception 'PIN tối thiểu 6 số'; end if;
+    if p_password ~ '^(.)\1+$' or strpos('01234567890', p_password) > 0 or strpos('09876543210', p_password) > 0 or p_password in ('123123', '112233', '121212') then raise exception 'PIN này quá dễ đoán, hãy chọn số khác'; end if;
+  elsif length(coalesce(p_password, '')) < 8 then raise exception 'Mật khẩu tối thiểu 8 ký tự'; end if;
+end $$;
+revoke all on function public._tmg_check_password(text, text) from public, anon, authenticated;
+
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 7,
+    'ok', true, 'version', 8,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email, 'can_price', public.tmg_can_price())
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()
@@ -314,6 +326,7 @@ begin
   if p_role not in ('admin', 'accountant', 'dispatcher', 'driver') then raise exception 'Vai trò không hợp lệ'; end if;
   if p_role = 'driver' and coalesce(p_driver_id, '') = '' then raise exception 'Thiếu tài xế'; end if;
   if p_role = 'driver' and exists (select 1 from public.tmg_profiles where driver_id = p_driver_id) then raise exception 'Tài xế này đã có tài khoản'; end if;
+  perform public._tmg_check_password(p_role, p_password);
   uid := public._tmg_new_auth_user(p_email, p_password);
   insert into public.tmg_profiles (user_id, email, name, role, driver_id) values (uid, lower(trim(p_email)), p_name, p_role, nullif(p_driver_id, ''));
   return uid;
@@ -322,8 +335,8 @@ end $$;
 create or replace function public.tmg_set_password(p_user uuid, p_password text) returns void
 language plpgsql security definer set search_path = public, auth, extensions as $$
 begin
-  if p_user <> auth.uid() and coalesce(public.tmg_role(), '') <> 'admin' then raise exception 'Không có quyền'; end if;
-  if length(coalesce(p_password, '')) < 4 then raise exception 'Mật khẩu / PIN tối thiểu 4 ký tự'; end if;
+  if auth.uid() is null or p_user is distinct from auth.uid() and coalesce(public.tmg_role(), '') <> 'admin' then raise exception 'Không có quyền'; end if;
+  perform public._tmg_check_password((select role from public.tmg_profiles where user_id = p_user), p_password);
   update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf')), updated_at = now() where id = p_user;
 end $$;
 
@@ -374,7 +387,15 @@ begin
   end loop;
 end $$;
 
--- Người chưa đăng nhập không được gọi hàm đặt lại mật khẩu
+-- Người chưa đăng nhập chỉ được gọi 2 hàm: xem trạng thái và tạo quản trị viên đầu tiên
+do $$ declare f regprocedure; begin
+  for f in select p.oid::regprocedure from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'tmg\_%' loop
+    execute format('revoke execute on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+end $$;
+revoke execute on function public.tmg_before_write() from authenticated;
+revoke execute on function public.tmg_after_write() from authenticated;
 revoke execute on function public.tmg_set_password(uuid, text) from public, anon;
 grant execute on function public.tmg_set_password(uuid, text) to authenticated;
 grant execute on function public.tmg_status() to anon, authenticated;
@@ -385,9 +406,16 @@ insert into storage.buckets (id, name, public) values ('tmg-files', 'tmg-files',
 drop policy if exists "tmg files read" on storage.objects;
 drop policy if exists "tmg files write" on storage.objects;
 drop policy if exists "tmg files update" on storage.objects;
-create policy "tmg files read" on storage.objects for select to authenticated using (bucket_id = 'tmg-files' and public.tmg_role() is not null);
+-- Văn phòng xem mọi ảnh. Tài xế: ảnh mình chụp, hoặc ảnh của phiếu mà tài xế được xem
+create or replace function public.tmg_driver_can_see_file(p_name text) returns boolean language sql stable security definer set search_path = public as $$
+  select public.tmg_role() = 'driver' and exists (select 1 from public.tmg_records r
+    where r.col in ('cost_request', 'route_fuel', 'incident', 'repair_ticket', 'document', 'payment_voucher', 'route') and r.data->>'image' = 'idb:' || regexp_replace(p_name, '\.jpg$', '') and public.tmg_driver_can_read(r.col, r.id, r.data))
+$$;
+revoke execute on function public.tmg_driver_can_see_file(text) from public, anon;
+grant execute on function public.tmg_driver_can_see_file(text) to authenticated;
+create policy "tmg files read" on storage.objects for select to authenticated using (bucket_id = 'tmg-files' and (public.tmg_role() in ('admin', 'accountant', 'dispatcher') or (public.tmg_role() = 'driver' and (owner_id = auth.uid()::text or public.tmg_driver_can_see_file(name)))));
 create policy "tmg files write" on storage.objects for insert to authenticated with check (bucket_id = 'tmg-files' and public.tmg_role() is not null);
-create policy "tmg files update" on storage.objects for update to authenticated using (bucket_id = 'tmg-files' and public.tmg_role() is not null);
+create policy "tmg files update" on storage.objects for update to authenticated using (bucket_id = 'tmg-files' and (public.tmg_role() in ('admin', 'accountant', 'dispatcher') or (public.tmg_role() = 'driver' and owner_id = auth.uid()::text)));
 
 -- ---------- Cập nhật tức thời giữa các máy ----------
 do $$ begin

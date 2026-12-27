@@ -88,7 +88,7 @@
         await C.signIn(C.driverEmail(f.get('p')), f.get('pin'));
         const s = Store.session();
         if (s.role !== 'driver') { C.signOut(); throw new Error('Đây là tài khoản văn phòng — hãy dùng trang quản trị'); }
-        chooseVehicle(s.driver_id);
+        chooseVehicle(s.driver_id); if (String(f.get('pin')).length < 6) setTimeout(() => alert('Mã PIN của bạn quá ngắn, dễ bị đoán. Vào Cá nhân → Đổi mã PIN để đặt PIN mới từ 6 số.'), 400);
       } catch (x) { $('#le').textContent = /Sai tài khoản/.test(x.message) ? 'Sai số điện thoại hoặc mã PIN' : x.message; b.disabled = false; }
     };
   }
@@ -131,8 +131,8 @@
       <nav class="nav"><div class="in">${[['home', 'home', 'Trang chủ'], ['trips', 'route', 'Chuyến'], ['new', 'plus', ''], ['money', 'wallet', 'Thu chi'], ['me', 'user', 'Cá nhân']].map(([k, i, l]) => k === 'new' ? `<button class="fab" data-t="new"><span>${ic('plus')}</span></button>` : `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${ic(i)}${l}${k === 'money' && nUpd ? `<span class="bd">${nUpd}</span>` : k === 'trips' && newOrders().length ? `<span class="bd">${newOrders().length}</span>` : ''}</button>`).join('')}</div></nav>`;
     $('#lo').onclick = () => {
       const pend = CLOUD ? Store.cloud.state().pending : 0;
-      if (!confirm(pend ? `Còn ${pend} thay đổi chưa gửi lên máy chủ (cần có mạng). Đăng xuất bây giờ có thể làm mất các thay đổi này. Vẫn kết thúc ca?` : 'Kết thúc ca và đăng xuất?')) return;
-      localStorage.removeItem(SKEY); S = null; if (CLOUD) Store.cloud.signOut(); render();
+      if (!confirm(pend ? `Còn ${pend} thay đổi chưa gửi lên máy chủ (cần có mạng). Phần chưa gửi được cất lại và tự gửi khi bạn đăng nhập lại trên máy này. Vẫn kết thúc ca?` : 'Kết thúc ca và đăng xuất?')) return;
+      localStorage.removeItem(SKEY); S = null; if (CLOUD) { $('#lo').disabled = true; toast('Đang đăng xuất…'); Store.logout().then(render); } else render();
     };
     if (CLOUD) dsync(Store.cloud.state());
     $$('.nav button').forEach(b => b.onclick = () => { if (b.dataset.t === 'new') return newMenu(); tab = b.dataset.t; sub = null; render(); });
@@ -295,7 +295,7 @@
         <div style="margin:16px 14px"><button class="btn ghost" id="pin">Đổi mã PIN</button></div>`;
       $$('[data-th]', el).forEach(b => b.onclick = () => { localStorage.setItem(THEME_KEY, b.dataset.th); applyTheme(); VIEWS.me(el); });
       $$('[data-sal]', el).forEach(b => b.onclick = () => { Store.update('salary', b.dataset.sal, { status: 'Đã xác nhận' }, d.name); toast('Đã xác nhận bảng lương'); render(); });
-      $('#pin', el).onclick = () => sheet('Đổi mã PIN', `<form id="pf"><div class="f"><label>PIN hiện tại</label><input name="o" type="password" inputmode="numeric" required></div><div class="f"><label>PIN mới (4-8 số)</label><input name="n" type="password" inputmode="numeric" pattern="\\d{4,8}" required></div><button class="btn">Lưu</button></form>`, (root, close) => {
+      $('#pin', el).onclick = () => sheet('Đổi mã PIN', `<form id="pf"><div class="f"><label>PIN hiện tại</label><input name="o" type="password" inputmode="numeric" required></div><div class="f"><label>PIN mới (6-8 số, không dùng 123456, 111111…)</label><input name="n" type="password" inputmode="numeric" pattern="\\d{6,8}" required></div><button class="btn">Lưu</button></form>`, (root, close) => {
         $('#pf', root).onsubmit = async e => {
           e.preventDefault(); const f = new FormData(e.target);
           if (CLOUD) { // PIN là mật khẩu tài khoản trên máy chủ (được mã hoá)

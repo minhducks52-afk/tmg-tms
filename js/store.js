@@ -179,6 +179,8 @@
   function applyRemote(rows, deletes) {
     const pend = new Set(readJSON(OKEY, []).map(o => o.k));
     const byCol = {};
+    // Mã bản ghi lạ (có dấu nháy, ngoặc…) có thể là mã độc: bỏ qua, không đưa lên màn hình
+    rows = rows.filter(r => /^[A-Za-z0-9_:.-]{1,80}$/.test(r.id));
     rows.forEach(r => { if (!pend.has('r|' + r.col + '|' + r.id)) (byCol[r.col] = byCol[r.col] || { up: [], del: [] }).up.push(Object.assign({}, r.data, { id: r.id })); });
     (deletes || []).forEach(d => { if (!pend.has('r|' + d.col + '|' + d.id)) (byCol[d.col] = byCol[d.col] || { up: [], del: [] }).del.push(d.id); });
     Object.entries(byCol).forEach(([c, x]) => persist(c, x.up, x.del, { remote: true }));
@@ -205,6 +207,21 @@
       await Cloud.afterLogin(data.user, false);
     },
     signOut() { try { Object.keys(localStorage).filter(k => k.startsWith(AUTH_KEY)).forEach(k => localStorage.removeItem(k)); } catch (e) { } if (Cloud.client) Cloud.client.auth.signOut().catch(() => { }); Cloud.user = Cloud.profile = null; Cloud.emit(); },
+    // Đăng xuất: gửi nốt thay đổi đang chờ, rồi xoá dữ liệu công ty lưu trên máy này (máy chủ vẫn giữ đủ).
+    // Chưa gửi được (mất mạng) thì cất riêng phần chưa gửi, tự gửi khi người đó đăng nhập lại trên máy này.
+    async logout(withBackups) {
+      try { await Promise.race([Cloud.flush(), new Promise(r => setTimeout(r, 6000))]); } catch (e) { /* mất mạng / hết phiên: cất lại bên dưới */ }
+      const left = readJSON(OKEY, []), own = (Cloud.user && Cloud.user.id) || mem.meta.owner, keep = mem.meta;
+      if (left.length && own) writeJSON(OKEY + ':' + own, readJSON(OKEY + ':' + own, []).concat(left));
+      try { if (Cloud.client) Cloud.client.removeAllChannels(); } catch (e) { }
+      Cloud.signOut();
+      colKeys().forEach(c => localStorage.removeItem(CP + c)); if (own || !left.length) localStorage.removeItem(OKEY);
+      mem = { meta: { __v: SCHEMA_VERSION, __seq: {}, settings: {}, noRevenue: keep.noRevenue, ownPayOnly: keep.ownPayOnly }, cols: {} }; writeJSON(MKEY, mem.meta); Object.keys(views).forEach(bump); fileCache.clear();
+      // Ảnh: giữ lại ảnh chưa gửi (của mọi phiên trên máy), xoá phần còn lại
+      const need = new Set(); for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/_cloud:outbox/.test(k)) readJSON(k, []).forEach(o => { if (o.t === 'file') need.add(o.ref); }); }
+      try { for (const k of await tx('files', 'readonly', s => s.getAllKeys()) || []) if (!need.has(k)) await tx('files', 'readwrite', s => { s.delete(k); }); if (withBackups) await tx('backups', 'readwrite', s => { s.clear(); }); } catch (e) { console.warn('Không xoá được ảnh trên máy', e); }
+      return left.length;
+    },
     async afterLogin(user, background) {
       const st = await Cloud.status();
       if (!st || !st.role) { Cloud.signOut(); throw new Error('Tài khoản chưa được cấp quyền sử dụng hệ thống'); }
@@ -577,6 +594,7 @@
     },
     setSession(s, remember) { const t = JSON.stringify(s); sessionStorage.setItem(SESSION_KEY, t); if (remember) localStorage.setItem(SESSION_KEY, t); },
     clearSession() { sessionStorage.removeItem(SESSION_KEY); localStorage.removeItem(SESSION_KEY); if (CLOUD_ON) Cloud.signOut(); },
+    logout: withBackups => { sessionStorage.removeItem(SESSION_KEY); localStorage.removeItem(SESSION_KEY); return CLOUD_ON ? Cloud.logout(withBackups) : Promise.resolve(0); },
     cloud: Cloud,
     actor: null, // App tài xế đặt tên tài xế ở đây để nhật ký ghi đúng người
     userName() { if (Store.actor) return Store.actor; const s = Store.session(); return s ? s.name : 'Hệ thống'; },
