@@ -618,7 +618,12 @@
         form.onsubmit = e => {
           e.preventDefault();
           const r = readForm(mod, form, data);
-          const miss = mod.fields.filter(fd => fd.required && (r[fd.k] === '' || r[fd.k] == null || (Array.isArray(r[fd.k]) && !r[fd.k].length)));
+          const miss = mod.fields.filter(fd => fd.required && !(fd.optional && fd.optional(r)) && (r[fd.k] === '' || r[fd.k] == null || (Array.isArray(r[fd.k]) && !r[fd.k].length)));
+          if (mod.key === 'cost_request' && Store.isSalaryAdvance(r)) {
+            if (!r.driver_id) { $('#ferr', layer).textContent = 'Ứng lương phải chọn tài xế'; return; }
+            r.salary_month = r.salary_month || U.month(r.date);
+            if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(r.salary_month)) { $('#ferr', layer).textContent = 'Tháng ứng lương phải có dạng YYYY-MM, VD: 2026-12'; return; }
+          }
           if (miss.length) { $('#ferr', layer).textContent = 'Vui lòng nhập: ' + miss.map(m => m.label).join(', '); return; }
           const cf = mod.fields.find(fd => fd.type === 'code');
           if (cf && !r[cf.k]) r[cf.k] = Store.nextCode(mod.key, cf.prefix);
@@ -649,13 +654,15 @@
   const canStep = r => (r.status === 'Chờ duyệt' && canApprove()) || (r.status === 'Kế toán đã duyệt' && isFinal());
   // Đánh dấu "Đã chi" + tự tạo phiếu chi
   function markPaid(r, method) {
-    const pc = Store.insert('payment_voucher', { code: Store.nextCode('payment_voucher', 'PC'), driver_id: r.driver_id || '', vehicle_id: r.vehicle_id || '', date: U.today(), amount: U.num(r.amount), method: method || 'Tiền mặt', kind: 'Thanh toán chi phí', cost_request_id: r.id, note: 'Chi đề nghị ' + (r.code || '') + (r.description ? ' - ' + r.description : '') });
+    const pc = Store.insert('payment_voucher', { code: Store.nextCode('payment_voucher', 'PC'), driver_id: r.driver_id || '', vehicle_id: r.vehicle_id || '', date: U.today(), amount: U.num(r.amount), method: method || 'Tiền mặt', kind: Store.isSalaryAdvance(r) ? 'Ứng lương' : 'Thanh toán chi phí', cost_request_id: r.id, note: 'Chi đề nghị ' + (r.code || '') + (r.description ? ' - ' + r.description : '') });
     Store.update('cost_request', r.id, { status: 'Đã chi', paid_at: U.today(), voucher_id: pc.id });
+    // Ứng lương: tháng đó đã có bảng lương mà tài xế chưa xác nhận -> trừ luôn; chưa có thì trừ khi tính lương
+    if (Store.isSalaryAdvance(r)) { const s = Store.all('salary').find(x => x.driver_id === r.driver_id && x.month === Store.advanceMonth(r) && ['Tạo mới', 'Gửi tài xế'].includes(x.status)); if (s) Store.linkSalaryAdvances(s.id); }
     return pc;
   }
   // Quyết toán chuyến: tạm ứng chuyến - chi phí tài xế đã ứng (đã duyệt, chưa chi) - dầu tài xế tự trả
   function settlement(rt) {
-    const own = c => c.route_id === rt.id && c.pay_method !== 'Công ty chi trực tiếp' && !c.advance_id;
+    const own = c => c.route_id === rt.id && c.pay_method !== 'Công ty chi trực tiếp' && !c.advance_id && !Store.isSalaryAdvance(c);
     const reqs = Store.all('cost_request').filter(c => own(c) && c.status === 'Đã duyệt');
     const pending = Store.all('cost_request').filter(c => own(c) && ['Chờ duyệt', 'Kế toán đã duyệt'].includes(c.status));
     const fuels = Store.all('route_fuel').filter(f => f.route_id === rt.id && f.pay_type === 'Tự thanh toán' && f.pay_status !== 'Đã thanh toán');
@@ -678,9 +685,9 @@
         if (!canApprove()) return alert('Vai trò của bạn không có quyền duyệt chi phí.');
         const lvl2 = r.status === 'Kế toán đã duyệt';
         reviewModal(lvl2 ? 'Xác nhận duyệt chi (Quản trị viên)' : (isFinal() ? 'Duyệt đề nghị chi phí (Quản trị viên)' : 'Duyệt đề nghị chi phí (Kế toán)'), [
-          ['Mã', esc(r.code)], ['Xe', esc(Store.label('vehicle', r.vehicle_id))], ['Tài xế', esc(Store.label('driver', r.driver_id))], ['Khoản mục', esc(Store.label('cost_category', r.category_id))],
+          ['Mã', esc(r.code)], ['Xe', esc(Store.label('vehicle', r.vehicle_id))], ['Tài xế', esc(Store.label('driver', r.driver_id))], ['Khoản mục', esc(Store.costName(r))],
           ['Số tiền', `<b>${U.money(r.amount)} đ</b>`], ['Ngày', U.date(r.date)], ['Nội dung', esc(r.description)], ['Hình thức', esc(r.pay_method)]
-        ].concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · còn ${U.money(Store.advanceUse(pv).remain)} đ<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? 'Đã duyệt (tính vào chi phí xe)' : 'Chuyển Quản trị viên xác nhận']]), r.image,
+        ].concat(Store.isSalaryAdvance(r) ? [['Trừ vào lương tháng', esc(Store.advanceMonth(r))], ['Lương cơ bản', U.money((Store.get('driver', r.driver_id) || {}).base_salary) + ' đ'], ['Đã ứng, chưa trừ', U.money(Store.openSalaryAdvances(r.driver_id).reduce((s, x) => s + U.num(x.amount), 0)) + ' đ']] : []).concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · còn ${U.money(Store.advanceUse(pv).remain)} đ<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? (Store.isSalaryAdvance(r) ? 'Đã duyệt, chờ chi tiền (trừ vào lương sau khi chi)' : 'Đã duyệt (tính vào chi phí xe)') : 'Chuyển Quản trị viên xác nhận']]), r.image,
         ok => { approveRec(r, ok); const n = Store.get('cost_request', r.id); toast(ok === true ? (n.status === 'Đã duyệt' ? 'Đã duyệt ' : 'Kế toán đã duyệt, chờ QTV xác nhận: ') + r.code : 'Đã từ chối ' + r.code); draw && draw(); refreshBell(); });
       },
       bulk: {
@@ -837,7 +844,7 @@
       run(draw) {
         overlay(`<form class="modal sm" id="sf"><div class="m-h"><h3>Tính lương tài xế</h3><button type="button" class="btn ghost icon" data-close>${ic('x')}</button></div>
           <div class="m-b"><div class="field"><label>Tháng</label><input type="month" name="m" value="${U.today().slice(0, 7)}" required></div>
-          <div class="hint">Lương cơ bản (hồ sơ tài xế) + lương chuyến (chuyến hoàn thành trong tháng × Định mức lương tài xế, hoặc Lương khoán theo tuyến) − tạm ứng lương tháng đó. Tài xế đã có bảng lương tháng này được bỏ qua.</div></div>
+          <div class="hint">Lương cơ bản (hồ sơ tài xế) + lương chuyến (chuyến hoàn thành trong tháng × Định mức lương tài xế, hoặc Lương khoán theo tuyến) − tạm ứng lương tháng đó − ứng lương qua App đã chi, chưa trừ. Tài xế đã có bảng lương tháng này được bỏ qua.</div></div>
           <div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">Tính lương</button></div></form>`, (layer, close) => {
           $('#sf', layer).onsubmit = e => {
             e.preventDefault(); const ym = new FormData(e.target).get('m'); if (!ym) return;
@@ -868,8 +875,9 @@
       let wage = 0; trips.forEach(r => { const w = tripWage(r); if (w == null) noNorm++; else wage += w; });
       const deduct = Store.all('advance_salary').filter(a => a.driver_id === d.id && String(a.month) === String(+ym.slice(5)) && String(a.year) === ym.slice(0, 4)).reduce((s, a) => s + U.num(a.amount), 0);
       const base = U.num(d.base_salary);
-      if (!base && !trips.length) return;
-      Store.insert('salary', applyCalc(M.salary, { code: Store.nextCode('salary', 'BL'), driver_id: d.id, month: ym, status: 'Tạo mới', base, trip_salary: wage, allowance: 0, deduct, trips: trips.length, note: `Tự tính: ${trips.length} chuyến hoàn thành` }));
+      if (!base && !trips.length && !Store.openSalaryAdvances(d.id, ym).length) return;
+      const sal = Store.insert('salary', applyCalc(M.salary, { code: Store.nextCode('salary', 'BL'), driver_id: d.id, month: ym, status: 'Tạo mới', base, trip_salary: wage, allowance: 0, deduct, trips: trips.length, note: `Tự tính: ${trips.length} chuyến hoàn thành` }));
+      Store.linkSalaryAdvances(sal.id, true);
       created++;
     });
     return { created, skipped, noNorm };
@@ -887,6 +895,8 @@
     if (Object.keys(patch).length) Store.update('invoice', id, patch);
   }
   const AFTER_SAVE = {
+    // Bảng lương nhập tay: tự trừ các khoản ứng lương qua App đã chi, chưa trừ
+    salary: (r, old) => { if (!r) return; const n = Store.linkSalaryAdvances(r.id, !old); if (n && U.num(n.app_advance) !== U.num(old && old.app_advance)) toast('Đã trừ ứng lương qua App ' + U.money(n.app_advance) + ' đ'); },
     // Đơn hàng: tự ghi doanh thu cước (đơn hoàn thành) và chi hộ nâng/hạ
     order: r => { const s = r && TMG_BK.syncOrder(r); if (s && (s.revenue || s.chiho)) toast(['Đã lưu đơn', s.revenue && s.revenue + ' doanh thu', s.chiho && s.chiho + ' chi hộ'].filter(Boolean).join(' · ')); },
     // Bảng kê có số hóa đơn -> gắn số đó cho các đơn / doanh thu / chi hộ (theo dõi công nợ theo hóa đơn)
@@ -1032,7 +1042,7 @@
       const delta = (a, b, invert) => { if (!b) return ''; const up = a >= b; const good = invert ? !up : up; return `<span class="delta ${good ? 'up' : 'down'}">${up ? '▲' : '▼'} ${pct(Math.abs(a - b), Math.abs(b))}</span>`; };
       const s = session(); const hr = new Date().getHours();
       const todo = [
-        ...pend.slice(0, 5).map(r => `<div class="todo"><span class="ic" style="background:var(--warn-bg);color:var(--warn)">${ic('receipt')}</span><div class="tx"><div><a href="#/m/cost_request?id=${r.id}">${esc(r.code)}</a> · ${esc(Store.label('cost_category', r.category_id))}</div><small>${esc(Store.label('vehicle', r.vehicle_id))} · ${esc(Store.label('driver', r.driver_id))}</small></div><b class="num">${U.money(r.amount)}</b></div>`),
+        ...pend.slice(0, 5).map(r => `<div class="todo"><span class="ic" style="background:var(--warn-bg);color:var(--warn)">${ic('receipt')}</span><div class="tx"><div><a href="#/m/cost_request?id=${r.id}">${esc(r.code)}</a> · ${esc(Store.costName(r))}</div><small>${esc(Store.label('vehicle', r.vehicle_id))} · ${esc(Store.label('driver', r.driver_id))}</small></div><b class="num">${U.money(r.amount)}</b></div>`),
         ...pendRev.slice(0, 3).map(r => `<div class="todo"><span class="ic" style="background:var(--info-bg);color:var(--info)">${ic('dollar')}</span><div class="tx"><div><a href="#/m/revenue?id=${r.id}">${esc(r.code)}</a> · ${esc(r.type)}</div><small>${esc(Store.label('vehicle', r.vehicle_id))} · chờ xác nhận</small></div><b class="num">${U.money(r.amount)}</b></div>`),
         ...expiries().filter(x => x.days <= 30).slice(0, 5).map(x => `<div class="todo"><span class="ic" style="background:var(--bad-bg);color:var(--bad)">${ic('clock')}</span><div class="tx"><div><a href="${x.href}">${esc(x.what)}</a> · ${esc(x.who)}</div><small>Hết hạn ${U.date(x.d)}</small></div>${chip(x.days < 0 ? 'Quá ' + (-x.days) + ' ngày' : 'Còn ' + x.days + ' ngày', x.days < 0 ? 'bad' : 'warn')}</div>`)
       ].join('');

@@ -562,6 +562,44 @@
       ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 
+    await t('Ứng lương trên App: ẩn hình thức/ảnh, duyệt 2 cấp, chi xong trừ đúng 1 lần vào bảng lương, không tính chi phí xe', async () => {
+      const ym = U.today().slice(0, 7), prev = U.addMonths(ym, -1), cost0 = SA.finance({}).cost; WA.confirm = () => true;
+      SA.all('salary').filter(s => s.driver_id === drv.id).forEach(s => SA.remove('salary', s.id)); await sleep(200);
+      const ask = async (amt, m) => {
+        WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); dq('[data-qa="cost"]').click(); await sleep(30);
+        const f = dq('#sheet-root form'); ok(f.cat.value !== 'luong', 'Không được chọn sẵn Ứng lương');
+        const r = [...f.querySelectorAll('[name=cat]')].find(x => x.value === 'luong'); r.checked = true; r.dispatchEvent(new WD.Event('change', { bubbles: true }));
+        ok(!f.pm.offsetParent && !f.route.offsetParent && !f.querySelector('.photo').offsetParent && f.sm.offsetParent, 'Ẩn/hiện ô sai');
+        f.amt.value = U.money(amt); f.sm.value = m; f.requestSubmit(); await sleep(250);
+        return SD.all('cost_request').find(x => x.amount === amt && x.pay_method === 'Ứng lương (trừ vào lương)');
+      };
+      const step = async id => { await openRec('cost_request', id); await clickAct('approveCost'); if (q3('#ap')) q3('#ap').click(); await sleep(60); };
+      const pay = async id => { login('ketoan'); await step(id); login('admin'); await step(id); await step(id); return SA.get('cost_request', id); };
+      const c = await ask(1234000, prev); eq([c.status, c.salary_month, c.driver_id, c.route_id, c.advance_id], ['Chờ duyệt', prev, drv.id, '', '']);
+      const c1 = await pay(c.id); eq(c1.status, 'Đã chi'); eq(SA.get('payment_voucher', c1.voucher_id).kind, 'Ứng lương');
+      eq(SA.finance({}).cost, cost0, 'Ứng lương không được tính vào chi phí xe');
+      const s = SA.insert('salary', { code: 'BL-UL', driver_id: drv.id, month: prev, status: 'Tạo mới', base: 9000000, total: 9000000 }, 'Kế toán');
+      SA.linkSalaryAdvances(s.id, true); SA.linkSalaryAdvances(s.id, true);
+      eq([SA.get('salary', s.id).app_advance, SA.get('salary', s.id).total, SA.get('cost_request', c.id).salary_id], [1234000, 7766000, s.id], 'Trừ lương');
+      // Bảng lương chưa xác nhận: khoản ứng chi thêm được trừ luôn
+      const d = await ask(566000, prev); await pay(d.id); eq(SA.get('salary', s.id).total, 7200000, 'Trừ thêm');
+      // Đã xác nhận lương rồi mới chi: để sang tháng sau
+      SA.update('salary', s.id, { status: 'Đã xác nhận' }, 'Kế toán'); await sleep(150);
+      const e = await ask(777000, prev); await pay(e.id); eq(SA.get('salary', s.id).total, 7200000, 'Lương đã xác nhận không được đổi');
+      eq(SA.openSalaryAdvances(drv.id, ym).map(x => x.id), [e.id], 'Chuyển sang tháng sau');
+      // Huỷ bảng lương: các khoản trở lại chưa trừ
+      SA.update('salary', s.id, { status: 'Đã hủy' }, 'Kế toán'); eq(SA.openSalaryAdvances(drv.id).length, 3, 'Huỷ bảng lương');
+      // Tính lương tự động gom đủ 3 khoản, không cần nhập tay
+      SA.update('driver', drv.id, { base_salary: 10000000 }); q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(50); WA.location.hash = '#/m/salary'; await sleep(120);
+      q3('#ha_calcSalary').click(); await sleep(40); q3('#sf').elements.m.value = ym; WA.alert = () => { }; q3('#sf').requestSubmit(); await sleep(150);
+      const n = SA.all('salary').find(x => x.driver_id === drv.id && x.month === ym); eq(n.app_advance, 2577000, 'Tính lương tự động'); eq(n.total, n.base + n.trip_salary - n.deduct - 2577000);
+      // Người khác lái cùng xe không thấy khoản ứng lương
+      const o = SA.all('driver').find(x => x.id !== drv.id); SA.insert('cost_request', { code: 'DN-UL', date: U.today(), vehicle_id: drv.vehicle_id, driver_id: o.id, amount: 3210000, pay_method: SA.SALARY_ADVANCE, salary_month: ym, description: 'Riêng tư', status: 'Chờ duyệt' }); await sleep(200);
+      WD.document.querySelector('.nav [data-t="money"]').click(); await sleep(60); ok(!WD.document.body.innerText.includes('3.210.000'), 'Lộ khoản ứng lương của người khác');
+      WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40);
+      ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
     await t('Sao lưu ra file rồi khôi phục sang máy khác: đủ dữ liệu và ảnh', async () => {
       const txt = await SA.exportJSON(); const blob = JSON.parse(txt);
       ok(Object.keys(blob.__files).length >= 4, 'File thiếu ảnh');

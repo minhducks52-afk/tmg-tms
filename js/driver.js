@@ -34,13 +34,15 @@
   function updates() {
     const since = seenAt(), name = me().name, out = [];
     const push = (r, title) => out.push({ id: r.id, code: r.code, title, by: r.updated_by, at: r.updated_at, amount: r.amount, status: r.status, reason: r.reject_reason });
-    Store.all('cost_request').forEach(r => { if (r.vehicle_id === S.vehicle_id && r.updated_at > since && r.updated_by !== name && ['Kế toán đã duyệt', 'Đã duyệt', 'Từ chối', 'Đã chi'].includes(r.status)) push(r, Store.label('cost_category', r.category_id) || 'Chi phí'); });
+    myCosts().forEach(r => { if (r.updated_at > since && r.updated_by !== name && ['Kế toán đã duyệt', 'Đã duyệt', 'Từ chối', 'Đã chi'].includes(r.status)) push(r, (Store.costName(r) || 'Chi phí') + (r.salary_id ? ' (đã trừ vào bảng lương)' : '')); });
     myCollect().forEach(r => { if (r.updated_at > since && r.updated_by !== name && ['Đã xác nhận', 'Từ chối'].includes(r.status)) push(r, r.type); });
     mySalary().forEach(r => { const at = r.updated_at || r.created_at; if (at > since && (r.updated_by || r.created_by) !== name) out.push({ id: r.id, code: r.code, title: 'Bảng lương tháng ' + r.month, by: r.updated_by || r.created_by, at, amount: r.total, status: r.status }); });
     // Văn phòng lập phiếu chi tạm ứng cho tài xế
     Store.all('payment_voucher').forEach(r => { if (r.driver_id === S.driver_id && r.kind === 'Tạm ứng cho tài xế' && r.created_at > since && r.created_by !== name) out.push({ id: r.id, code: r.code, title: 'Tạm ứng' + (r.purpose ? ': ' + r.purpose : ''), by: r.created_by, at: r.created_at, amount: r.amount, status: 'Tiền tạm ứng mới' }); });
     return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  }  const me = () => Store.get('driver', S.driver_id);
+  }  // Đề nghị của xe mình; ứng lương là chuyện riêng của từng tài xế nên chỉ hiện cho đúng người
+  const myCosts = () => Store.all('cost_request').filter(r => Store.isSalaryAdvance(r) ? r.driver_id === S.driver_id : r.vehicle_id === S.vehicle_id);
+  const me = () => Store.get('driver', S.driver_id);
   const car = () => Store.get('vehicle', S.vehicle_id);
   // Tài xế KHÔNG được xem doanh thu công ty: chỉ thấy các khoản thu của khách do chính mình báo từ App
   const myCollect = () => Store.all('revenue').filter(r => r.source === 'App' && r.driver_id === S.driver_id);
@@ -163,7 +165,7 @@
   }
   function myMoney() {
     const v = S.vehicle_id; const out = [];
-    Store.all('cost_request').filter(r => r.vehicle_id === v).forEach(r => out.push({ k: 'cost', title: Store.label('cost_category', r.category_id) || 'Chi phí', date: r.date, code: r.code, amount: r.amount, sign: -1, status: r.status, sub: r.description, reason: r.reject_reason ? 'Lý do: ' + r.reject_reason : '' }));
+    myCosts().forEach(r => out.push({ k: Store.isSalaryAdvance(r) ? 'sal' : 'cost', title: Store.costName(r) || 'Chi phí', date: r.date, code: r.code, amount: r.amount, sign: -1, status: r.status, sub: r.description, reason: r.reject_reason ? 'Lý do: ' + r.reject_reason : '' }));
     Store.all('route_fuel').filter(r => r.vehicle_id === v).forEach(r => out.push({ k: 'fuel', title: 'Nhiên liệu ' + (r.liters || '') + ' lít', date: r.date, code: r.code, amount: r.total, sign: -1, status: r.pay_status, sub: r.fuel_type }));
     Store.all('payment_voucher').filter(r => r.driver_id === S.driver_id && r.kind === 'Tạm ứng cho tài xế').forEach(r => { const u = Store.advanceUse(r); out.push({ k: 'adv', title: 'Nhận tạm ứng' + (r.purpose ? ': ' + r.purpose : ''), date: r.date, code: r.code, amount: r.amount, sign: 1, status: r.adv_status === 'Đã quyết toán' ? 'Đã quyết toán' : 'Còn ' + U.money(u.remain) + ' đ', sub: 'Đã dùng ' + U.money(u.used) + ' đ' }); });
     myCollect().forEach(r => out.push({ k: 'rev', title: 'Đã thu: ' + r.type, date: r.date, code: r.code, amount: r.amount, sign: 1, status: r.status, sub: Store.label('customer', r.customer_id) }));
@@ -181,7 +183,7 @@
   }  const VIEWS = {
     home(el) {
       const act = myRoutes().filter(r => r.status === 'Đang chạy' || r.status === 'Chưa bắt đầu').sort((a, b) => (a.status === 'Đang chạy' ? -1 : 1));
-      const pend = Store.all('cost_request').filter(r => r.vehicle_id === S.vehicle_id && (r.status === 'Chờ duyệt' || r.status === 'Kế toán đã duyệt'));
+      const pend = myCosts().filter(r => r.status === 'Chờ duyệt' || r.status === 'Kế toán đã duyệt');
       const upd = updates();
       el.innerHTML = `${upd.length ? `<div class="sec"><h2>Văn phòng vừa xử lý (${upd.length})</h2><a data-tab="money">Đã xem</a></div>${upd.slice(0, 4).map(r => `<div class="card new"><div class="t"><div><b>${esc(r.code)}</b> · ${esc(r.title)}<div class="m">${esc(r.by)} · ${U.date(r.at)}${r.reason ? '<br>Lý do: ' + esc(r.reason) : ''}</div></div><div style="text-align:right"><div class="amt">${U.money(r.amount)}</div>${chip(r.status)}</div></div></div>`).join('')}` : ''}
         ${advCards()}
@@ -208,7 +210,7 @@
       sub = sub || 'all';
       const items = myMoney().filter(x => sub === 'all' || x.k === sub);
       el.innerHTML = `<div class="sec"><h2>Thu chi của xe</h2></div>
-        <div class="tabs">${[['all', 'Tất cả'], ['adv', 'Tạm ứng'], ['cost', 'Đề nghị chi phí'], ['fuel', 'Nhiên liệu'], ['rev', 'Tiền đã thu']].map(([k, l]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="tabs">${[['all', 'Tất cả'], ['adv', 'Tạm ứng'], ['cost', 'Đề nghị chi phí'], ['sal', 'Ứng lương'], ['fuel', 'Nhiên liệu'], ['rev', 'Tiền đã thu']].map(([k, l]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         ${items.slice(0, 100).map(itemCard).join('') || '<div class="empty">Chưa có dữ liệu</div>'}`;
       $$('[data-s]', el).forEach(b => b.onclick = () => { sub = b.dataset.s; VIEWS.money(el); });
     },
@@ -221,10 +223,11 @@
       const th = localStorage.getItem(THEME_KEY) || 'auto';
       el.innerHTML = `<div class="sec"><h2>Tài xế</h2></div><div class="card">${row('Họ tên', esc(d.name))}${row('Mã', esc(d.code))}${row('Điện thoại', esc(d.phone))}${row('Bằng lái', esc(d.license_class))}${row('Hạn GPLX', U.date(d.license_exp))}</div>
         <div class="card"><div class="t"><span>Công ty còn nợ bạn (đã duyệt, chưa chi)</span><b class="amt">${U.money(adv)} đ</b></div></div>
+        <div class="card"><div class="t"><span>Đã ứng lương, chưa trừ</span><b class="amt">${U.money(Store.openSalaryAdvances(d.id).reduce((s, r) => s + U.num(r.amount), 0))} đ</b></div></div>
         <div class="card"><div class="t"><span>Tiền tạm ứng còn lại (phiếu chi)</span><b class="amt">${U.money(Store.openAdvances(d.id).reduce((s, a) => s + a.remain, 0))} đ</b></div></div>
         <div class="card"><div class="t"><span>Tạm ứng chuyến chưa quyết toán</span><b class="amt">${U.money(unset)} đ</b></div></div>
         <div class="sec"><h2>Xe ${esc(v.plate)}</h2></div><div class="card">${row('Chủng loại', esc(Store.label('vehicle_group', v.group_id)))}${row('Số km', U.money(v.odometer))}${row('Hạn đăng kiểm', U.date(v.inspection_exp))}${row('Hạn bảo hiểm', U.date(v.insurance_exp))}${row('Định mức dầu', v.fuel_norm ? v.fuel_norm + ' L/100km' : '')}</div>
-        <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${[['Lương cơ bản', s.base], ['Lương chuyến', s.trip_salary], ['Phụ cấp', s.allowance], ['Khấu trừ / tạm ứng', U.num(s.deduct) ? -U.num(s.deduct) : 0]].filter(x => U.num(x[1])).map(([l, n]) => row(l, U.money(n))).join('')}${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
+        <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${[['Lương cơ bản', s.base], ['Lương chuyến', s.trip_salary], ['Phụ cấp', s.allowance], ['Khấu trừ / tạm ứng', U.num(s.deduct) ? -U.num(s.deduct) : 0], ['Ứng lương qua App', U.num(s.app_advance) ? -U.num(s.app_advance) : 0]].filter(x => U.num(x[1])).map(([l, n]) => row(l, U.money(n))).join('')}${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
         <div class="sec"><h2>Giao diện</h2></div><div class="tabs" id="thm">${[['auto', 'Theo điện thoại'], ['light', 'Sáng'], ['dark', 'Tối']].map(([k, l]) => `<button data-th="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         <div style="margin:16px 14px"><button class="btn ghost" id="pin">Đổi mã PIN</button></div>`;
       $$('[data-th]', el).forEach(b => b.onclick = () => { localStorage.setItem(THEME_KEY, b.dataset.th); applyTheme(); VIEWS.me(el); });
@@ -268,16 +271,29 @@
   const FORMS = {
     cost(route) {
       const cats = Store.all('cost_category').filter(c => c.driver_app !== 'Không');
+      const thisYm = U.today().slice(0, 7), prevYm = U.addMonths(thisYm, -1), salSum = l => l.reduce((s, r) => s + U.num(r.amount), 0);
+      const salWait = myCosts().filter(r => Store.isSalaryAdvance(r) && ['Chờ duyệt', 'Kế toán đã duyệt', 'Đã duyệt'].includes(r.status));
       sheet('Đề nghị chi phí', `<form id="f">
-        <div class="f"><label>Khoản chi</label><div class="chips">${cats.map((c, i) => `<label><input type="radio" name="cat" value="${c.id}" ${i === 0 ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div></div>
+        <div class="f"><label>Khoản chi</label><div class="chips">${cats.map((c, i) => `<label><input type="radio" name="cat" value="${c.id}" ${i === 0 ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('') || '<label><input type="radio" name="cat" value="" checked><span>Chi phí khác</span></label>'}<label><input type="radio" name="cat" value="luong"><span>Ứng lương</span></label></div></div>
         <div class="f"><label>Số tiền (đ)</label><input class="money" name="amt" inputmode="numeric" required placeholder="0"></div>
         <div class="two"><div class="f"><label>Ngày</label><input type="date" name="date" value="${U.today()}" required></div>
-        <div class="f"><label>Hình thức</label><select name="pm">${advLeft() > 0 ? `<option value="Trừ vào tạm ứng" selected>Trừ vào tạm ứng (còn ${U.money(advLeft())} đ)</option>` : ''}<option>Tài xế ứng trước</option><option>Đề nghị tạm ứng</option></select></div></div>
-        ${routeSelect(route)}
+        <div class="f" data-cost><label>Hình thức</label><select name="pm">${advLeft() > 0 ? `<option value="Trừ vào tạm ứng" selected>Trừ vào tạm ứng (còn ${U.money(advLeft())} đ)</option>` : ''}<option>Tài xế ứng trước</option><option>Đề nghị tạm ứng</option></select></div></div>
+        <div data-sal hidden><div class="f"><label>Trừ vào lương tháng</label><select name="sm">${[thisYm, prevYm].map(m => `<option value="${m}">Tháng ${m.slice(5)}/${m.slice(0, 4)}</option>`).join('')}</select></div>
+        <div class="card" style="margin:0 0 14px"><div class="t"><span>Đã ứng, chưa trừ lương</span><b class="amt">${U.money(salSum(Store.openSalaryAdvances(S.driver_id)))} đ</b></div><div class="m">Đang chờ duyệt / chờ chi: ${U.money(salSum(salWait))} đ. Tiền ứng chỉ trừ vào lương sau khi văn phòng đã chi.</div></div></div>
+        <div data-cost>${routeSelect(route)}</div>
         <div class="f"><label>Nội dung</label><textarea name="desc" rows="2" placeholder="VD: Vé BOT Pháp Vân, bốc xếp tại kho..."></textarea></div>
-        ${photo()}<button class="btn">Gửi đề nghị</button></form>`, (root, close) => {
-        $('#f', root).onsubmit = async e => {
+        <div data-cost>${photo()}</div><button class="btn">Gửi đề nghị</button></form>`, (root, close) => {
+        // Chọn "Ứng lương": ẩn hình thức / chuyến / ảnh, hiện tháng lương sẽ trừ
+        const form = $('#f', root); const isSal = () => form.cat.value === 'luong';
+        const sync = () => { const on = isSal(); $$('[data-cost]', form).forEach(x => { x.hidden = on; }); $$('[data-sal]', form).forEach(x => { x.hidden = !on; }); form.desc.placeholder = on ? 'Lý do ứng lương (không bắt buộc)' : 'VD: Vé BOT Pháp Vân, bốc xếp tại kho...'; };
+        form.addEventListener('change', sync); sync();
+        form.onsubmit = async e => {
           e.preventDefault(); const f = new FormData(e.target); const amt = U.num(f.get('amt')); if (!amt) return toast('Nhập số tiền');
+          if (isSal()) {
+            const sm = f.get('sm');
+            ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: '', category_id: '', amount: amt, pay_method: Store.SALARY_ADVANCE, salary_month: sm, description: f.get('desc') || 'Ứng lương tháng ' + sm.slice(5) + '/' + sm.slice(0, 4), image: '', status: 'Chờ duyệt', approver: '' });
+            return done(close, 'Đã gửi đề nghị ứng lương — chờ duyệt');
+          }
           const adv = f.get('pm') === 'Trừ vào tạm ứng' ? Store.pickAdvance(S.driver_id, amt) : null;
           if (f.get('pm') === 'Trừ vào tạm ứng' && !adv) return toast('Không còn tiền tạm ứng');
           ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: adv ? adv.id : '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: f.get('route'), category_id: f.get('cat'), amount: amt, pay_method: f.get('pm'), description: f.get('desc') || Store.label('cost_category', f.get('cat')), image: (await photoVal(root)), status: 'Chờ duyệt', approver: '' });

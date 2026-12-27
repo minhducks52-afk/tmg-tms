@@ -584,7 +584,8 @@
     Store.all('revenue').forEach(r => { if (r.status !== 'Đã xác nhận' || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'rev', vehicle: r.vehicle_id, date: r.date, cat: r.type || 'Cước vận chuyển', amount: Store.revValue(r) }); });
     // Chi hộ khách (nâng/hạ, cược…): theo dõi riêng, KHÔNG tính vào doanh thu / chi phí / lãi
     Store.all('chi_ho').forEach(r => { if (!inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'chiho', vehicle: r.vehicle_id, date: r.date, cat: r.kind || 'Chi hộ', amount: U.num(r.amount) }); });
-    Store.all('cost_request').forEach(r => { if (!['Đã duyệt', 'Đã chi'].includes(r.status) || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Đề nghị chi phí', vehicle: r.vehicle_id, date: r.date, cat: Store.label('cost_category', r.category_id) || 'Khác', amount: U.num(r.amount) }); });
+    // Ứng lương không phải chi phí của xe (là lương trả trước, trừ lại ở bảng lương)
+    Store.all('cost_request').forEach(r => { if (Store.isSalaryAdvance(r) || !['Đã duyệt', 'Đã chi'].includes(r.status) || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Đề nghị chi phí', vehicle: r.vehicle_id, date: r.date, cat: Store.label('cost_category', r.category_id) || 'Khác', amount: U.num(r.amount) }); });
     // Chi phí vận hành kỳ Quý / Năm: chia đều 3 / 12 tháng kể từ tháng hạch toán (phần lẻ dồn vào tháng cuối)
     Store.all('op_cost').forEach(r => {
       if (!vOk(r.vehicle_id)) return;
@@ -646,6 +647,30 @@
     const used = reqs.reduce((s, c) => s + U.num(c.amount), 0) + fuels.reduce((s, f) => s + U.num(f.total), 0);
     return { reqs, fuels, used, pending, remain: U.num(pv.amount) - used };
   };
+  /* ---- Ứng lương: đề nghị chi phí với hình thức "Ứng lương (trừ vào lương)" ----
+     Chỉ khoản ĐÃ CHI mới trừ. Mỗi khoản gắn với đúng 1 bảng lương (salary_id) nên không trừ hai lần;
+     chi sau khi tài xế đã xác nhận lương tháng đó thì chuyển sang bảng lương tháng kế tiếp. */
+  Store.SALARY_ADVANCE = 'Ứng lương (trừ vào lương)';
+  Store.isSalaryAdvance = r => !!r && r.pay_method === Store.SALARY_ADVANCE;
+  Store.costName = r => Store.isSalaryAdvance(r) ? 'Ứng lương' : Store.label('cost_category', r.category_id);
+  Store.advanceMonth = r => r.salary_month || U.month(r.date);
+  // Khoản ứng lương đã chi mà chưa trừ vào bảng lương nào (bảng lương bị huỷ / xoá thì tính lại là chưa trừ)
+  Store.openSalaryAdvances = function (driverId, ym) {
+    return Store.all('cost_request').filter(r => {
+      if (!Store.isSalaryAdvance(r) || r.driver_id !== driverId || r.status !== 'Đã chi' || (ym && Store.advanceMonth(r) > ym)) return false;
+      const s = Store.get('salary', r.salary_id); return !s || !!s._deleted || s.status === 'Đã hủy';
+    });
+  };
+  // Gắn các khoản chưa trừ vào bảng lương rồi tính lại thực lĩnh
+  Store.linkSalaryAdvances = function (salaryId, isNew) {
+    const s = Store.get('salary', salaryId); if (!s || s._deleted || s.status === 'Đã hủy') return s;
+    if (isNew || ['Tạo mới', 'Gửi tài xế'].includes(s.status)) Store.openSalaryAdvances(s.driver_id, s.month).forEach(r => Store.update('cost_request', r.id, { salary_id: s.id }));
+    const sum = Store.all('cost_request').filter(r => r.salary_id === s.id && r.status === 'Đã chi').reduce((a, r) => a + U.num(r.amount), 0);
+    if (sum === U.num(s.app_advance)) return s;
+    return Store.update('salary', s.id, { app_advance: sum, total: Store.salaryTotal(Object.assign({}, s, { app_advance: sum })) });
+  };
+  Store.salaryTotal = r => U.num(r.base) + U.num(r.trip_salary) + U.num(r.allowance) - U.num(r.deduct) - U.num(r.app_advance);
+
   // Các phiếu tạm ứng còn hiệu lực của tài xế, cũ nhất trước
   Store.openAdvances = function (driverId) {
     return Store.all('payment_voucher').filter(p => p.driver_id === driverId && p.kind === 'Tạm ứng cho tài xế' && p.adv_status !== 'Đã quyết toán')

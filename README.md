@@ -33,6 +33,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - Trang chủ: số chuyến / chi phí của xe trong tháng, tạm ứng còn lại, chuyến hiện tại. **Tài xế không xem được doanh thu công ty và giá cước** (máy chủ không gửi về điện thoại)
 - Chuyến: bắt đầu (nhập km), hoàn thành (km cuối, chụp POD) → tự cập nhật đơn hàng và trạng thái xe
 - **Đề nghị chi phí** có chụp ảnh hoá đơn → chờ duyệt trên web
+- **Ứng lương** (chọn ngay trong Đề nghị chi phí): duyệt 2 cấp → chi → tự trừ vào bảng lương, không tính vào chi phí xe
 - Đổ nhiên liệu, **báo tiền đã thu của khách**, báo sự cố, xem/xác nhận bảng lương (do Kế toán / Quản trị viên nhập và gửi), đổi PIN
 - **Thông báo** khi văn phòng duyệt / từ chối / xác nhận
 - Giao diện sáng/tối theo điện thoại; "Thêm vào màn hình chính" để dùng như app

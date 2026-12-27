@@ -190,8 +190,10 @@
   def('cost_request', 'Đề nghị chi phí', 'Tài chính', [
     f('code', 'Mã đề nghị', 'code', { prefix: 'DN' }), f('date', 'Ngày phát sinh', 'date', { def: 'today', required: true }),
     refVehicle({ required: true }), refDriver(), f('route_id', 'Chuyến xe', 'ref', { ref: 'route', show: 'code' }),
-    refCat(), f('amount', 'Số tiền', 'money', { required: true, sum: true }),
-    f('pay_method', 'Hình thức', 'select', { options: ['Tài xế ứng trước', 'Trừ vào tạm ứng', 'Đề nghị tạm ứng', 'Công ty chi trực tiếp'], def: 'Tài xế ứng trước' }),
+    refCat({ optional: r => Store.isSalaryAdvance(r) }), f('amount', 'Số tiền', 'money', { required: true, sum: true }),
+    f('pay_method', 'Hình thức', 'select', { options: ['Tài xế ứng trước', 'Trừ vào tạm ứng', 'Đề nghị tạm ứng', 'Công ty chi trực tiếp', Store.SALARY_ADVANCE], def: 'Tài xế ứng trước' }),
+    f('salary_month', 'Ứng lương tháng (YYYY-MM)', 'text', { list: false, hint: 'Chỉ dùng cho Ứng lương. Để trống = tháng của ngày phát sinh' }),
+    f('salary_id', 'Đã trừ vào bảng lương', 'ref', { ref: 'salary', show: 'code', readonly: true, list: false }),
     f('advance_id', 'Trừ vào phiếu tạm ứng', 'ref', { ref: 'payment_voucher', show: 'code', list: false }),
     f('description', 'Nội dung', 'textarea', { required: true }),
     f('image', 'Ảnh chứng từ', 'image'),
@@ -201,7 +203,7 @@
     f('reject_reason', 'Lý do từ chối', 'text', { list: false }),
     f('paid_at', 'Ngày chi', 'date', { readonly: true, list: false }), f('voucher_id', 'Phiếu chi', 'ref', { ref: 'payment_voucher', show: 'code', readonly: true, list: false }),
     f('source', 'Nguồn', 'select', { options: ['Web', 'App'], def: 'Web' })
-  ], { rowActions: ['approveCost'], note: 'Duyệt 2 cấp: Kế toán duyệt (không giới hạn số tiền) → Quản trị viên xác nhận. Chỉ đề nghị "Đã duyệt" / "Đã chi" được tính vào chi phí của xe. Đánh dấu "Đã chi" tự tạo phiếu chi.' });
+  ], { rowActions: ['approveCost'], note: 'Duyệt 2 cấp: Kế toán duyệt (không giới hạn số tiền) → Quản trị viên xác nhận. Chỉ đề nghị "Đã duyệt" / "Đã chi" được tính vào chi phí của xe. Đánh dấu "Đã chi" tự tạo phiếu chi. Ứng lương không tính vào chi phí xe, chi xong tự trừ vào bảng lương.' });
 
   def('op_cost', 'Chi phí vận hành', 'Tài chính', [
     f('code', 'Mã', 'code', { prefix: 'CP' }), f('date', 'Ngày hạch toán', 'date', { def: 'today', required: true }),
@@ -221,7 +223,7 @@
     f('code', 'Mã', 'code', { prefix: 'PC' }), f('contractor_id', 'Nhà thầu', 'ref', { ref: 'contractor' }), refDriver(), refVehicle(),
     f('date', 'Ngày chi', 'date', { def: 'today' }), f('amount', 'Tổng tiền', 'money', { sum: true, required: true }),
     f('method', 'Hình thức', 'select', { options: ['Tiền mặt', 'Chuyển khoản'] }),
-    f('kind', 'Loại chi', 'select', { options: ['Tạm ứng cho tài xế', 'Thanh toán chi phí', 'Khác'], def: 'Tạm ứng cho tài xế', hint: 'Tạm ứng cho tài xế: tài xế được báo trên App, mỗi lần tài xế chi sẽ trừ dần vào phiếu này' }),
+    f('kind', 'Loại chi', 'select', { options: ['Tạm ứng cho tài xế', 'Thanh toán chi phí', 'Ứng lương', 'Khác'], def: 'Tạm ứng cho tài xế', hint: 'Tạm ứng cho tài xế: tài xế được báo trên App, mỗi lần tài xế chi sẽ trừ dần vào phiếu này' }),
     f('purpose', 'Mục đích', 'text', { hint: 'VD: Ứng tiền lấy rỗng, phí nâng hạ cảng…' }),
     f('adv_used', 'Đã dùng', 'money', { sum: true, readonly: true, virtual: r => r.kind === 'Tạm ứng cho tài xế' ? Store.advanceUse(r).used : '' }),
     f('adv_remain', 'Còn lại', 'money', { sum: true, readonly: true, virtual: r => r.kind === 'Tạm ứng cho tài xế' ? Store.advanceUse(r).remain : '' }),
@@ -257,9 +259,10 @@
     f('code', 'Mã', 'code', { prefix: 'BL' }), refDriver({ required: true }), f('month', 'Tháng (YYYY-MM)', 'text', { def: () => U.today().slice(0, 7) }),
     f('status', 'Trạng thái', 'select', { options: ['Tạo mới', 'Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt', 'Đã hủy'], def: 'Gửi tài xế', badge: true, hint: '"Gửi tài xế": tài xế thấy ngay trên App. "Tạo mới": bản nháp, tài xế chưa thấy.' }),
     f('base', 'Lương cơ bản', 'money'), f('trip_salary', 'Lương chuyến', 'money'), f('allowance', 'Phụ cấp', 'money'),
-    f('deduct', 'Khấu trừ / tạm ứng', 'money'),
+    f('deduct', 'Khấu trừ / tạm ứng', 'money', { hint: 'Không nhập lại các khoản ứng lương từ App: hệ thống tự trừ ở ô bên cạnh' }),
+    f('app_advance', 'Ứng lương qua App', 'money', { sum: true, readonly: true }),
     f('trips', 'Số chuyến', 'num', { list: false }), f('note', 'Ghi chú', 'textarea', { list: false }),
-    f('total', 'Thực lĩnh', 'money', { sum: true, readonly: true, calc: r => U.num(r.base) + U.num(r.trip_salary) + U.num(r.allowance) - U.num(r.deduct) })
+    f('total', 'Thực lĩnh', 'money', { sum: true, readonly: true, calc: r => Store.salaryTotal(r) })
   ], { headerActions: ['calcSalary'], rowActions: ['sendSalary'], note: 'Chỉ Kế toán và Quản trị viên (giám đốc) được nhập lương. Bảng lương ở trạng thái "Gửi tài xế" sẽ hiện trên App của đúng tài xế đó để xác nhận.' });
   def('contract_salary', 'Lương khoán', 'Tài xế', [f('road_id', 'Tuyến', 'ref', { ref: 'road' }), f('vehicle_group', 'Chủng loại xe', 'ref', { ref: 'vehicle_group' }), f('amount', 'Lương khoán / chuyến', 'money'), f('note', 'Ghi chú')]);
   def('incident', 'Sự cố', 'Tài xế', [
