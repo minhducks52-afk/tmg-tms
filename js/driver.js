@@ -35,12 +35,21 @@
     const since = seenAt(), name = me().name, out = [];
     const push = (r, title) => out.push({ id: r.id, code: r.code, title, by: r.updated_by, at: r.updated_at, amount: r.amount, status: r.status, reason: r.reject_reason });
     Store.all('cost_request').forEach(r => { if (r.vehicle_id === S.vehicle_id && r.updated_at > since && r.updated_by !== name && ['Kế toán đã duyệt', 'Đã duyệt', 'Từ chối', 'Đã chi'].includes(r.status)) push(r, Store.label('cost_category', r.category_id) || 'Chi phí'); });
-    Store.all('revenue').forEach(r => { if (r.vehicle_id === S.vehicle_id && r.updated_at > since && r.updated_by !== name && ['Đã xác nhận', 'Từ chối'].includes(r.status)) push(r, r.type); });
+    myCollect().forEach(r => { if (r.updated_at > since && r.updated_by !== name && ['Đã xác nhận', 'Từ chối'].includes(r.status)) push(r, r.type); });
+    mySalary().forEach(r => { const at = r.updated_at || r.created_at; if (at > since && (r.updated_by || r.created_by) !== name) out.push({ id: r.id, code: r.code, title: 'Bảng lương tháng ' + r.month, by: r.updated_by || r.created_by, at, amount: r.total, status: r.status }); });
     // Văn phòng lập phiếu chi tạm ứng cho tài xế
     Store.all('payment_voucher').forEach(r => { if (r.driver_id === S.driver_id && r.kind === 'Tạm ứng cho tài xế' && r.created_at > since && r.created_by !== name) out.push({ id: r.id, code: r.code, title: 'Tạm ứng' + (r.purpose ? ': ' + r.purpose : ''), by: r.created_by, at: r.created_at, amount: r.amount, status: 'Tiền tạm ứng mới' }); });
     return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   }  const me = () => Store.get('driver', S.driver_id);
   const car = () => Store.get('vehicle', S.vehicle_id);
+  // Tài xế KHÔNG được xem doanh thu công ty: chỉ thấy các khoản thu của khách do chính mình báo từ App
+  const myCollect = () => Store.all('revenue').filter(r => r.source === 'App' && r.driver_id === S.driver_id);
+  // Máy chủ (từ phiên bản 3) chỉ gửi bản rút gọn của đơn hàng, không có giá cước, và tự cập nhật trạng thái đơn theo chuyến
+  const LITE = () => CLOUD && ((Store.cloud.profile || {}).version || 0) >= 3;
+  const orderOf = id => Store.get(LITE() ? 'order_lite' : 'order', id);
+  const setOrders = (r, patch) => { if (!LITE()) (r.order_ids || []).forEach(id => Store.update('order', id, patch, me().name)); };
+  // Bảng lương kế toán / giám đốc đã gửi (bản nháp "Tạo mới" chưa hiện)
+  const mySalary = () => Store.all('salary').filter(s => s.driver_id === S.driver_id && ['Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt'].includes(s.status)).sort((a, b) => String(b.month).localeCompare(String(a.month)));
   const ins = (col, rec) => Store.insert(col, Object.assign({ source: 'App' }, rec), me().name);
 
   /* ---------- Login ---------- */
@@ -109,7 +118,7 @@
     const nUpd = tab === 'money' ? 0 : updates().length;
     $('#app').innerHTML = `<div class="wrap">
       <div class="hdr"><div class="row"><span class="plate">${esc(car().plate)}</span><div class="who"><b>${esc(me().name)}</b><small>${esc(Store.label('vehicle_group', car().group_id))}${CLOUD ? ' · <span id="dsync"></span>' : ''}</small></div><button class="out" id="lo" title="Kết thúc ca">${ic('logout')}</button></div></div>
-      <div class="stats"><div class="stat"><div class="l">Doanh thu T${m}</div><div class="v">${short(fin.revenue)}</div></div><div class="stat"><div class="l">Chi phí T${m}</div><div class="v">${short(fin.cost)}</div></div><div class="stat"><div class="l">Chuyến T${m}</div><div class="v">${trips}</div></div></div>
+      <div class="stats"><div class="stat"><div class="l">Chuyến T${m}</div><div class="v">${trips}</div></div><div class="stat"><div class="l">Chi phí T${m}</div><div class="v">${short(fin.cost)}</div></div><div class="stat"><div class="l">Tạm ứng còn</div><div class="v">${short(advLeft())}</div></div></div>
       <div id="view"></div></div>
       <nav class="nav"><div class="in">${[['home', 'home', 'Trang chủ'], ['trips', 'route', 'Chuyến'], ['new', 'plus', ''], ['money', 'wallet', 'Thu chi'], ['me', 'user', 'Cá nhân']].map(([k, i, l]) => k === 'new' ? `<button class="fab" data-t="new"><span>${ic('plus')}</span></button>` : `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${ic(i)}${l}${k === 'money' && nUpd ? `<span class="bd">${nUpd}</span>` : ''}</button>`).join('')}</div></nav>`;
     $('#lo').onclick = () => {
@@ -128,7 +137,7 @@
 
   const QA = [
     ['cost', 'receipt', 'Đề nghị chi phí', '#eb6834'], ['fuel', 'fuel', 'Đổ nhiên liệu', '#1f5fae'],
-    ['rev', 'dollar', 'Nhập doanh thu', '#0a8a3a'], ['inc', 'alert', 'Báo sự cố', '#c62828']
+    ['rev', 'dollar', 'Báo tiền đã thu', '#0a8a3a'], ['inc', 'alert', 'Báo sự cố', '#c62828']
   ];
   const quick = () => `<div class="grid4">${QA.map(([k, i, l, c]) => `<button class="qa" data-qa="${k}"><span class="ic" style="background:${c}">${ic(i)}</span>${l}</button>`).join('')}</div>`;
   const bindQuick = el => $$('[data-qa]', el).forEach(b => b.onclick = () => FORMS[b.dataset.qa]());
@@ -139,7 +148,7 @@
   /* ---------- Views ---------- */
   const myRoutes = () => Store.all('route').filter(r => r.vehicle_id === S.vehicle_id);
   function routeCard(r) {
-    const ords = (r.order_ids || []).map(id => Store.get('order', id)).filter(Boolean);
+    const ords = (r.order_ids || []).map(orderOf).filter(Boolean);
     return `<div class="card" data-r="${r.id}"><div class="t"><div><b>${esc(r.code)}</b> · <small>${U.date(r.pickup_date)}</small></div>${chip(r.status)}</div>
       <div class="route-line"><div class="dots"><i></i><s></s><i class="e"></i></div><div style="flex:1"><div>${esc(Store.label('location', r.from_location) || '—')}</div><div style="height:10px"></div><div>${esc(Store.label('location', r.to_location) || '—')}</div></div></div>
       ${ords.length ? `<div class="m">Đơn: ${ords.map(o => esc(o.order_no) + ' · ' + esc(Store.label('customer', o.customer_id))).join('; ')}</div>` : ''}
@@ -157,7 +166,7 @@
     Store.all('cost_request').filter(r => r.vehicle_id === v).forEach(r => out.push({ k: 'cost', title: Store.label('cost_category', r.category_id) || 'Chi phí', date: r.date, code: r.code, amount: r.amount, sign: -1, status: r.status, sub: r.description, reason: r.reject_reason ? 'Lý do: ' + r.reject_reason : '' }));
     Store.all('route_fuel').filter(r => r.vehicle_id === v).forEach(r => out.push({ k: 'fuel', title: 'Nhiên liệu ' + (r.liters || '') + ' lít', date: r.date, code: r.code, amount: r.total, sign: -1, status: r.pay_status, sub: r.fuel_type }));
     Store.all('payment_voucher').filter(r => r.driver_id === S.driver_id && r.kind === 'Tạm ứng cho tài xế').forEach(r => { const u = Store.advanceUse(r); out.push({ k: 'adv', title: 'Nhận tạm ứng' + (r.purpose ? ': ' + r.purpose : ''), date: r.date, code: r.code, amount: r.amount, sign: 1, status: r.adv_status === 'Đã quyết toán' ? 'Đã quyết toán' : 'Còn ' + U.money(u.remain) + ' đ', sub: 'Đã dùng ' + U.money(u.used) + ' đ' }); });
-    Store.all('revenue').filter(r => r.vehicle_id === v).forEach(r => out.push({ k: 'rev', title: r.type, date: r.date, code: r.code, amount: r.amount, sign: 1, status: r.status, sub: Store.label('customer', r.customer_id) }));
+    myCollect().forEach(r => out.push({ k: 'rev', title: 'Đã thu: ' + r.type, date: r.date, code: r.code, amount: r.amount, sign: 1, status: r.status, sub: Store.label('customer', r.customer_id) }));
     return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
   // Tiền tạm ứng (phiếu chi văn phòng lập cho tài xế) còn lại
@@ -199,13 +208,13 @@
       sub = sub || 'all';
       const items = myMoney().filter(x => sub === 'all' || x.k === sub);
       el.innerHTML = `<div class="sec"><h2>Thu chi của xe</h2></div>
-        <div class="tabs">${[['all', 'Tất cả'], ['adv', 'Tạm ứng'], ['cost', 'Đề nghị chi phí'], ['fuel', 'Nhiên liệu'], ['rev', 'Doanh thu']].map(([k, l]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="tabs">${[['all', 'Tất cả'], ['adv', 'Tạm ứng'], ['cost', 'Đề nghị chi phí'], ['fuel', 'Nhiên liệu'], ['rev', 'Tiền đã thu']].map(([k, l]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         ${items.slice(0, 100).map(itemCard).join('') || '<div class="empty">Chưa có dữ liệu</div>'}`;
       $$('[data-s]', el).forEach(b => b.onclick = () => { sub = b.dataset.s; VIEWS.money(el); });
     },
     me(el) {
       const d = me(), v = car();
-      const sal = Store.all('salary').filter(s => s.driver_id === d.id).slice(0, 6);
+      const sal = mySalary().slice(0, 12);
       const adv = Store.all('cost_request').filter(r => r.driver_id === d.id && r.pay_method === 'Tài xế ứng trước' && r.status === 'Đã duyệt').reduce((s, r) => s + U.num(r.amount), 0);
       const unset = Store.all('route').filter(r => r.driver_id === d.id && r.status === 'Hoàn thành' && r.settle !== 'Đã quyết toán' && U.num(r.advance)).reduce((s, r) => s + U.num(r.advance), 0);
       const row = (l, val) => `<div class="kv"><span>${l}</span><b>${val || '—'}</b></div>`;
@@ -215,7 +224,7 @@
         <div class="card"><div class="t"><span>Tiền tạm ứng còn lại (phiếu chi)</span><b class="amt">${U.money(Store.openAdvances(d.id).reduce((s, a) => s + a.remain, 0))} đ</b></div></div>
         <div class="card"><div class="t"><span>Tạm ứng chuyến chưa quyết toán</span><b class="amt">${U.money(unset)} đ</b></div></div>
         <div class="sec"><h2>Xe ${esc(v.plate)}</h2></div><div class="card">${row('Chủng loại', esc(Store.label('vehicle_group', v.group_id)))}${row('Số km', U.money(v.odometer))}${row('Hạn đăng kiểm', U.date(v.inspection_exp))}${row('Hạn bảo hiểm', U.date(v.insurance_exp))}${row('Định mức dầu', v.fuel_norm ? v.fuel_norm + ' L/100km' : '')}</div>
-        <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
+        <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${[['Lương cơ bản', s.base], ['Lương chuyến', s.trip_salary], ['Phụ cấp', s.allowance], ['Khấu trừ / tạm ứng', U.num(s.deduct) ? -U.num(s.deduct) : 0]].filter(x => U.num(x[1])).map(([l, n]) => row(l, U.money(n))).join('')}${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
         <div class="sec"><h2>Giao diện</h2></div><div class="tabs" id="thm">${[['auto', 'Theo điện thoại'], ['light', 'Sáng'], ['dark', 'Tối']].map(([k, l]) => `<button data-th="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         <div style="margin:16px 14px"><button class="btn ghost" id="pin">Đổi mã PIN</button></div>`;
       $$('[data-th]', el).forEach(b => b.onclick = () => { localStorage.setItem(THEME_KEY, b.dataset.th); applyTheme(); VIEWS.me(el); });
@@ -299,7 +308,7 @@
     },
     rev() {
       const custs = Store.all('customer');
-      sheet('Nhập doanh thu', `<form id="f">
+      sheet('Báo tiền đã thu của khách', `<form id="f">
         <div class="f"><label>Loại</label><div class="chips">${['Cước vận chuyển', 'Phụ phí', 'Bốc xếp', 'Lưu ca / lưu đêm', 'Doanh thu khác'].map((t, i) => `<label><input type="radio" name="t" value="${t}" ${i === 0 ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div></div>
         <div class="f"><label>Khách hàng</label><select name="c"><option value="">—</option>${custs.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
         <div class="f"><label>Số tiền (đ)</label><input class="money" name="a" inputmode="numeric" required placeholder="0"></div>
@@ -309,7 +318,7 @@
         $('#f', root).onsubmit = async e => {
           e.preventDefault(); const f = new FormData(e.target); const a = U.num(f.get('a')); if (!a) return toast('Nhập số tiền');
           ins('revenue', { code: Store.nextCode('revenue', 'DT'), date: f.get('d'), type: f.get('t'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, customer_id: f.get('c'), route_id: f.get('route'), amount: a, vat: 'Không chịu thuế', total: a, collect: f.get('h'), status: 'Chờ xác nhận', note: f.get('n'), image: (await photoVal(root)) });
-          done(close, 'Đã gửi doanh thu — chờ kế toán xác nhận');
+          done(close, 'Đã gửi — chờ kế toán xác nhận');
         };
       });
     },
@@ -335,7 +344,7 @@
           e.preventDefault(); const km = Number(new FormData(e.target).get('km'));
           Store.update('route', r.id, { status: 'Đang chạy', km_start: km, actual_start: U.now() }, me().name);
           Store.update('vehicle', S.vehicle_id, { state: 'Xe đang vận chuyển', odometer: Math.max(km, U.num(car().odometer)) }, me().name);
-          (r.order_ids || []).forEach(id => Store.update('order', id, { status: 'Đang vận chuyển' }, me().name));
+          setOrders(r, { status: 'Đang vận chuyển' });
           done(close, 'Chúc thượng lộ bình an!');
         };
       });
@@ -347,7 +356,7 @@
           e.preventDefault(); const f = new FormData(e.target); const km = Number(f.get('km'));
           Store.update('route', r.id, { status: 'Hoàn thành', km_end: km, km_actual: Math.max(0, km - U.num(r.km_start)), actual_end: U.now(), drop_date: U.today(), note: [r.note, f.get('n')].filter(Boolean).join(' | ') }, me().name);
           Store.update('vehicle', S.vehicle_id, { state: 'Xe trống', odometer: Math.max(km, U.num(car().odometer)) }, me().name);
-          (r.order_ids || []).forEach(id => Store.update('order', id, { status: 'Hoàn thành', drop_date: U.today() }, me().name));
+          setOrders(r, { status: 'Hoàn thành', drop_date: U.today() });
           const pod = (await photoVal(root)); if (pod) (r.order_ids || []).forEach(id => ins('document', { code: Store.nextCode('document', 'CT'), order_id: id, name: 'POD chuyến ' + r.code, date: U.today(), image: pod }));
           done(close, 'Đã hoàn thành chuyến');
         };

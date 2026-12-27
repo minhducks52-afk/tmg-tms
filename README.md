@@ -30,10 +30,10 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - Màn hình điện thoại: danh sách tự chuyển sang dạng thẻ
 
 ### App tài xế
-- Trang chủ: doanh thu / chi phí / số chuyến của xe trong tháng, chuyến hiện tại
+- Trang chủ: số chuyến / chi phí của xe trong tháng, tạm ứng còn lại, chuyến hiện tại. **Tài xế không xem được doanh thu công ty và giá cước** (máy chủ không gửi về điện thoại)
 - Chuyến: bắt đầu (nhập km), hoàn thành (km cuối, chụp POD) → tự cập nhật đơn hàng và trạng thái xe
 - **Đề nghị chi phí** có chụp ảnh hoá đơn → chờ duyệt trên web
-- Đổ nhiên liệu, **nhập doanh thu**, báo sự cố, xem/xác nhận bảng lương, đổi PIN
+- Đổ nhiên liệu, **báo tiền đã thu của khách**, báo sự cố, xem/xác nhận bảng lương (do Kế toán / Quản trị viên nhập và gửi), đổi PIN
 - **Thông báo** khi văn phòng duyệt / từ chối / xác nhận
 - Giao diện sáng/tối theo điện thoại; "Thêm vào màn hình chính" để dùng như app
 
@@ -91,6 +91,9 @@ Khi `js/config.js` có địa chỉ + khoá **anon** của Supabase, ứng dụn
 - **Phân quyền trên máy chủ**: tài xế chỉ thấy dữ liệu xe mình; chỉ Quản trị viên / Kế toán được duyệt chi; tài xế không tự xác nhận doanh thu hay phê duyệt chuyến
 - Mất mạng vẫn nhập được: thay đổi lưu trên máy, tự gửi khi có mạng lại
 - Mã chứng từ cấp từ máy chủ nên không trùng giữa các máy
+- **Mở được khi mất mạng** (`sw.js`): sau lần mở đầu tiên, giao diện được lưu trên máy. Thêm tệp js/css mới thì khai báo trong `sw.js`
+- Đổi người dùng trên cùng máy: thay đổi chưa gửi của người trước được giữ riêng, gửi tiếp khi người đó đăng nhập lại
+- **Sau khi nâng cấp có thay đổi `supabase/setup.sql`: chạy lại toàn bộ file trong SQL Editor** (chạy lại an toàn, không xoá dữ liệu)
 
 Cài đặt (1 lần):
 1. Supabase → **SQL Editor** → dán toàn bộ `supabase/setup.sql` → **Run**

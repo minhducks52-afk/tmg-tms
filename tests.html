@@ -518,6 +518,21 @@
       ok(!D.errors.length, D.errors.join('\n'));
     });
 
+    await t('App tài xế: không thấy doanh thu công ty; lương hiện khi kế toán gửi, bản nháp thì không', async () => {
+      SA.insert('revenue', { code: 'DT-KT', date: U.today(), type: 'Cước vận chuyển', vehicle_id: drv.vehicle_id, driver_id: drv.id, amount: 77123456, total: 77123456, vat: 'Không chịu thuế', status: 'Đã xác nhận', source: 'Web' }, 'Kế toán');
+      const s1 = SA.insert('salary', { code: 'BL-KT', driver_id: drv.id, month: '2031-01', base: 8123000, total: 8123000, status: 'Tạo mới' }, 'Kế toán');
+      await sleep(250);
+      const view = async k => { WD.document.querySelector('.nav [data-t="' + k + '"]').click(); await sleep(50); return WD.document.body.innerText; };
+      let all = ''; for (const k of ['home', 'money', 'me']) all += await view(k);
+      ok(!/doanh thu/i.test(all), 'App tài xế còn chữ doanh thu'); ok(!all.includes('77.123.456'), 'Lộ tiền cước'); ok(!all.includes('8.123.000'), 'Lộ bảng lương nháp');
+      login('dieuvan'); A.contentWindow.location.hash = '#/m/salary'; await sleep(80); ok(!q3('#add') && !q3('#ha_calcSalary'), 'Điều vận không được nhập lương');
+      login('ketoan'); A.contentWindow.location.hash = '#/m/order'; await sleep(80); A.contentWindow.location.hash = '#/m/salary'; await sleep(80); ok(q3('#add'), 'Kế toán phải nhập được lương');
+      await openRec('salary', s1.id); await clickAct('sendSalary'); await sleep(250);
+      ok((await view('me')).includes('8.123.000'), 'Tài xế chưa thấy lương đã gửi'); dq('[data-sal="' + s1.id + '"]').click(); await sleep(150);
+      eq(SA.get('salary', s1.id).status, 'Đã xác nhận'); await view('home');
+      ok(!D.errors.length && !A.errors.length, D.errors.concat(A.errors).join('\n'));
+    });
+
     await t('Phiếu chi tạm ứng: tài xế được báo, chi phí và dầu trừ dần, duyệt xong là "Đã chi", quyết toán', async () => {
       await sleep(1100);
       const pv = SA.insert('payment_voucher', { code: SA.nextCode('payment_voucher', 'PC'), driver_id: drv.id, vehicle_id: drv.vehicle_id, date: U.today(), amount: 1000000, method: 'Tiền mặt', kind: 'Tạm ứng cho tài xế', purpose: 'Lấy rỗng cảng' }, 'Kế toán');

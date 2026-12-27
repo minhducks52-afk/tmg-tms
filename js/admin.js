@@ -50,6 +50,8 @@
   // Cấp 1 (kế toán): duyệt đề nghị chi, không giới hạn số tiền
   const canApprove = () => { const s = session(); if (!s) return false; if (CLOUD) return ['admin', 'accountant'].includes(s.role); const r = myRole(); return !!r && (r.approve_cost === 'Có' || isFinal()); };
   // Cấp 2 (quản trị viên): xác nhận duyệt cuối. Dữ liệu cũ chưa có cột này -> dựa vào tên vai trò "Quản trị…"
+  // Lương: chỉ Kế toán / Quản trị viên (giám đốc) được nhập, người khác chỉ xem
+  const isRO = mod => mod.readonlyModule || (['salary', 'advance_salary'].includes(mod.key) && !canApprove());
   function isFinal() { const s = session(); if (!s) return false; if (CLOUD) return s.role === 'admin'; const r = myRole(); return !!r && (r.final_approve ? r.final_approve === 'Có' : /quản trị/i.test(r.name || '')); }
   const APPROVED = ['Đã duyệt', 'Đã chi'];
   const BADGE = {
@@ -365,14 +367,14 @@
     return { rows, cols, counts, sf, df };
   }
   function renderList(mod, el, q) {
-    const st = listState(mod.key); const ro = mod.readonlyModule;
+    const st = listState(mod.key); const ro = isRO(mod);
     if (q && q.get('s') != null) { st.status = q.get('s'); st.page = 1; }
     if (q && q.get('f')) { const [k, ...v] = q.get('f').split(':'); st.f = { [k]: v.join(':') }; st.showF = true; st.page = 1; st.status = ''; st.q = ''; }
     const sf = statusField(mod), df = dateField(mod);
     const acts = mod.rowActions || [];
     el.innerHTML = `
       <div class="page-head"><div><h1>${esc(mod.title)}</h1>${mod.note ? `<div class="desc">${esc(mod.note)}</div>` : ''}</div><div class="grow"></div>
-        <div class="acts">${(mod.headerActions || []).map(a => HEADER_ACTIONS[a].btn).join('')}
+        <div class="acts">${(mod.headerActions || []).filter(a => a !== 'calcSalary' || !ro).map(a => HEADER_ACTIONS[a].btn).join('')}
           <button class="btn" id="csv">${ic('dl')} Xuất Excel</button><button class="btn icon" id="prt" title="In">${ic('print')}</button>
           ${ro ? '' : `<button class="btn primary" id="add">${ic('plus')} Thêm mới</button>`}</div></div>
       <div class="card list-card">
@@ -493,7 +495,7 @@
   }
   function openDetail(mod, id, after) {
     const r = Store.get(mod.key, id); if (!r) return;
-    const sf = statusField(mod); const ro = mod.readonlyModule;
+    const sf = statusField(mod); const ro = isRO(mod);
     const fields = mod.fields.filter(f => f.type !== 'password' && f.type !== 'code');
     const vals = fields.map(f => { const v = rawValue(f, r); if (v === '' || v == null || (Array.isArray(v) && !v.length)) return ''; return `<div>${esc(f.label)}</div><div>${f.type === 'image' ? Store.img(r[f.k], 'data-zoom alt=""') : f.type === 'ref' && r[f.k] ? `<a href="#/m/${f.ref}?id=${r[f.k]}">${esc(v)}</a>` : cell(f, r)}</div>`; }).join('');
     let extra = '';
@@ -743,6 +745,11 @@
           ok => { Store.update('revenue', r.id, { status: ok === true ? 'Đã xác nhận' : 'Từ chối', note: ok === true ? r.note : ((r.note ? r.note + ' | ' : '') + 'Từ chối: ' + ok) }); toast('Đã cập nhật ' + r.code); draw && draw(); refreshBell(); });
       },
       bulk: { label: 'Xác nhận', ok: r => r.status === 'Chờ xác nhận', run(list) { if (!confirm(`Xác nhận ${list.length} phiếu doanh thu?`)) return false; list.forEach(r => Store.update('revenue', r.id, { status: 'Đã xác nhận' })); toast(`Đã xác nhận ${list.length} phiếu`); } }
+    },
+    sendSalary: {
+      show: r => r.status === 'Tạo mới' && canApprove(), icon: () => 'check', label: () => 'Gửi tài xế',
+      run(r, draw) { Store.update('salary', r.id, { status: 'Gửi tài xế' }); toast('Đã gửi bảng lương ' + r.code + ' cho tài xế'); draw && draw(); },
+      bulk: { label: 'Gửi tài xế', ok: r => r.status === 'Tạo mới' && canApprove(), run(list) { list.forEach(r => Store.update('salary', r.id, { status: 'Gửi tài xế' })); toast(`Đã gửi ${list.length} bảng lương cho tài xế`); } }
     },
     approveRoute: {
       show: r => r.approve !== 'Đã phê duyệt' && r.status === 'Hoàn thành', icon: () => 'check', label: () => 'Phê duyệt chuyến',

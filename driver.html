@@ -16,10 +16,11 @@
   <div id="sheet-root"></div>
   <div id="toast"></div>
   <script>window.TMG_APP = 'driver';</script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="js/vendor/supabase-2.121.0.js"></script>
   <script src="js/config.js"></script>
   <script src="js/store.js"></script>
   <script src="js/schema.js"></script>
   <script src="js/driver.js"></script>
+  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('Không bật được chế độ mở khi mất mạng', e));</script>
 </body>
 </html>

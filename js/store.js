@@ -169,10 +169,12 @@
     const ob = readJSON(OKEY, []);
     ops.forEach(op => { op.ts = U.stamp() + Math.random().toString(36).slice(2, 5); const i = ob.findIndex(x => x.k === op.k); if (i >= 0) ob.splice(i, 1); ob.push(op); });
     writeJSON(OKEY, ob); Cloud.emit();
-    clearTimeout(Cloud._ft); Cloud._ft = setTimeout(() => Cloud.flush(), 300);
+    clearTimeout(Cloud._ft); Cloud._ft = setTimeout(() => Cloud.flush().catch(e => { Cloud.error = isNetErr(e) ? 'Mất kết nối máy chủ — dữ liệu được lưu tạm trên máy' : e.message; Cloud.emit(); }), 300);
   }
   const dequeue = sent => { const keep = readJSON(OKEY, []).filter(o => !sent.some(s => s.k === o.k && s.ts === o.ts)); writeJSON(OKEY, keep); };
   const isNetErr = e => !e || /fetch|network|Failed to|timeout|load failed/i.test(String(e.message || e)) || e.code === '' ;
+  // Lỗi tạm thời (mạng, máy chủ bận, phiên hết hạn): giữ lại trong hàng đợi để gửi lại. Còn lại là máy chủ từ chối thật (VD: không có quyền)
+  const isRetry = (e, status) => isNetErr(e) || !status || status === 401 || status === 408 || status === 429 || status >= 500 || /^PGRST(00|30)/.test(e.code || '');
   // Ghi dữ liệu nhận từ máy chủ vào bản sao trên máy (không xếp hàng gửi lại)
   function applyRemote(rows, deletes) {
     const pend = new Set(readJSON(OKEY, []).map(o => o.k));
@@ -208,12 +210,22 @@
       if (!st || !st.role) { Cloud.signOut(); throw new Error('Tài khoản chưa được cấp quyền sử dụng hệ thống'); }
       const prev = readJSON(MKEY, {});
       if (prev.owner && prev.owner !== user.id) { // máy dùng chung: xoá bản sao của người trước
+        // thay đổi chưa gửi của người trước được cất riêng, gửi tiếp khi người đó đăng nhập lại trên máy này
+        const left = readJSON(OKEY, []); if (left.length) writeJSON(OKEY + ':' + prev.owner, readJSON(OKEY + ':' + prev.owner, []).concat(left));
         colKeys().forEach(c => localStorage.removeItem(CP + c)); localStorage.removeItem(OKEY);
         mem = { meta: { __v: SCHEMA_VERSION, __seq: {}, settings: {} }, cols: {} }; writeJSON(MKEY, mem.meta); Object.keys(views).forEach(bump);
       }
       saveMeta(m => { m.owner = user.id; m.profile = st; });
+      const mine = readJSON(OKEY + ':' + user.id, []);
+      if (mine.length) { writeJSON(OKEY, mine.concat(readJSON(OKEY, []))); localStorage.removeItem(OKEY + ':' + user.id); }
       Cloud.user = user; Cloud.profile = st; Cloud.error = '';
       Cloud.subscribe();
+      // App tài xế: máy chủ từ phiên bản 3 không còn gửi doanh thu / giá cước -> xoá phần đã lưu trên điện thoại từ trước rồi lấy lại
+      if (IS_DRIVER_APP && (st.version || 0) >= 3 && !mem.meta.noRevenue) {
+        writeJSON(OKEY, readJSON(OKEY, []).filter(o => o.col !== 'order'));
+        ['order', 'revenue'].forEach(c => { localStorage.removeItem(CP + c); delete mem.cols[c]; bump(c); });
+        saveMeta(m => { m.noRevenue = 1; m.lastPull = ''; });
+      }
       const first = !mem.meta.lastPull;
       const p = Cloud.sync().then(() => Cloud.reserve(CODE_COLS(), true)).catch(e => { Cloud.error = e.message; Cloud.emit(); });
       if (first || !background) await p;
@@ -222,9 +234,14 @@
     async sync() {
       if (!Cloud.user || Cloud.syncing) return;
       Cloud.syncing = true; Cloud.emit();
-      try { await Cloud.flush(); await Cloud.pull(); Cloud.lastSync = U.stamp(); Cloud.error = ''; }
+      try { await Cloud.flush(); await Cloud.pull(); Cloud.lastSync = U.stamp(); Cloud.error = ''; Cloud.subscribe(); Cloud.autoBackup(); }
       catch (e) { Cloud.error = isNetErr(e) ? 'Mất kết nối máy chủ — dữ liệu được lưu tạm trên máy' : e.message; }
       finally { Cloud.syncing = false; Cloud.emit(); }
+    },
+    // Máy văn phòng tự lưu 1 bản sao dữ liệu mỗi ngày (máy tài xế chỉ có dữ liệu xe mình nên không cần)
+    autoBackup() {
+      if (Cloud._bk === U.today() || !Cloud.profile || Cloud.profile.role === 'driver') return;
+      Cloud._bk = U.today(); Backups.auto().catch(e => console.warn('Không tạo được bản sao lưu tự động', e));
     },
     async pull() {
       // PULL_V tăng khi quyền đọc trên máy chủ mở rộng (VD: tài xế được đọc phiếu chi tạm ứng) -> lấy lại toàn bộ 1 lần
@@ -251,6 +268,9 @@
       if (!Cloud.client || !Cloud.user || Cloud._flushing) return;
       Cloud._flushing = true;
       try {
+        if (!readJSON(OKEY, []).length) return;
+        const { data: ses, error: sesErr } = await Cloud.client.auth.getSession();
+        if (!ses || !ses.session) throw sesErr && isNetErr(sesErr) ? sesErr : new Error('Phiên đăng nhập đã hết hạn — hãy đăng xuất rồi đăng nhập lại để gửi dữ liệu đang chờ');
         let ob = readJSON(OKEY, []);
         // ảnh trước, để bản ghi tới máy khác là có ảnh
         for (const op of ob.filter(o => o.t === 'file')) {
@@ -263,18 +283,18 @@
         for (let i = 0; i < ob.length; i += 200) {
           const batch = ob.slice(i, i + 200), ups = batch.filter(o => o.t === 'up'), dels = batch.filter(o => o.t === 'del');
           if (ups.length) {
-            const { error } = await Cloud.client.from('tmg_records').upsert(ups.map(o => ({ col: o.col, id: o.id, data: o.data })), { onConflict: 'col,id', returning: 'minimal' });
-            if (error) { if (isNetErr(error)) throw error; for (const o of ups) await Cloud.sendOne(o); } else dequeue(ups);
+            const { error, status } = await Cloud.client.from('tmg_records').upsert(ups.map(o => ({ col: o.col, id: o.id, data: o.data })), { onConflict: 'col,id', returning: 'minimal' });
+            if (error) { if (isRetry(error, status)) throw error; for (const o of ups) await Cloud.sendOne(o); } else dequeue(ups);
           }
-          for (const o of dels) { const { error } = await Cloud.client.from('tmg_records').delete().eq('col', o.col).eq('id', o.id); if (error && isNetErr(error)) throw error; dequeue([o]); }
+          for (const o of dels) { const { error, status } = await Cloud.client.from('tmg_records').delete().eq('col', o.col).eq('id', o.id); if (error && isRetry(error, status)) throw error; dequeue([o]); }
           Cloud.emit();
         }
       } finally { Cloud._flushing = false; Cloud.emit(); }
     },
     // Gửi từng bản ghi khi cả lô bị từ chối, để tách bản ghi lỗi (VD: không có quyền)
     async sendOne(o) {
-      const { error } = await Cloud.client.from('tmg_records').upsert([{ col: o.col, id: o.id, data: o.data }], { onConflict: 'col,id', returning: 'minimal' });
-      if (error && isNetErr(error)) throw error;
+      const { error, status } = await Cloud.client.from('tmg_records').upsert([{ col: o.col, id: o.id, data: o.data }], { onConflict: 'col,id', returning: 'minimal' });
+      if (error && isRetry(error, status)) throw error;
       dequeue([o]);
       if (error) {
         saveMeta(m => { m.failed = (m.failed || []).concat([{ at: U.stamp(), col: o.col, id: o.id, msg: error.message }]).slice(-50); m.lastPull = ''; }); // lấy lại bản đúng từ máy chủ
@@ -344,7 +364,10 @@
     setInterval(() => { if (Cloud.user) Cloud.sync(); }, 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && Cloud.user) Cloud.sync(); });
     try {
-      const { data } = await Cloud.client.auth.getSession();
+      // Mất mạng mà phiên cần gia hạn thì thư viện thử lại rất lâu: chờ tối đa 4 giây rồi mở bằng dữ liệu trên máy
+      const signedIn = !!localStorage.getItem(AUTH_KEY);
+      const { data, error } = await Promise.race([Cloud.client.auth.getSession(), new Promise((_, rej) => { if (signedIn) setTimeout(() => rej(new Error('Network timeout')), 4000); })]);
+      if (error && !(data && data.session)) throw error; // mất mạng đúng lúc phiên cần gia hạn: dùng dữ liệu trên máy
       if (data && data.session) await Cloud.afterLogin(data.session.user, true);
     } catch (e) {
       // Không có mạng: vẫn mở bằng dữ liệu đã lưu trên máy nếu đã đăng nhập trước đó

@@ -255,12 +255,12 @@
   ]);
   def('salary', 'Bảng lương', 'Tài xế', [
     f('code', 'Mã', 'code', { prefix: 'BL' }), refDriver({ required: true }), f('month', 'Tháng (YYYY-MM)', 'text', { def: () => U.today().slice(0, 7) }),
-    f('status', 'Trạng thái', 'select', { options: ['Tạo mới', 'Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt', 'Đã hủy'], def: 'Tạo mới', badge: true }),
+    f('status', 'Trạng thái', 'select', { options: ['Tạo mới', 'Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt', 'Đã hủy'], def: 'Gửi tài xế', badge: true, hint: '"Gửi tài xế": tài xế thấy ngay trên App. "Tạo mới": bản nháp, tài xế chưa thấy.' }),
     f('base', 'Lương cơ bản', 'money'), f('trip_salary', 'Lương chuyến', 'money'), f('allowance', 'Phụ cấp', 'money'),
     f('deduct', 'Khấu trừ / tạm ứng', 'money'),
     f('trips', 'Số chuyến', 'num', { list: false }), f('note', 'Ghi chú', 'textarea', { list: false }),
     f('total', 'Thực lĩnh', 'money', { sum: true, readonly: true, calc: r => U.num(r.base) + U.num(r.trip_salary) + U.num(r.allowance) - U.num(r.deduct) })
-  ], { headerActions: ['calcSalary'] });
+  ], { headerActions: ['calcSalary'], rowActions: ['sendSalary'], note: 'Chỉ Kế toán và Quản trị viên (giám đốc) được nhập lương. Bảng lương ở trạng thái "Gửi tài xế" sẽ hiện trên App của đúng tài xế đó để xác nhận.' });
   def('contract_salary', 'Lương khoán', 'Tài xế', [f('road_id', 'Tuyến', 'ref', { ref: 'road' }), f('vehicle_group', 'Chủng loại xe', 'ref', { ref: 'vehicle_group' }), f('amount', 'Lương khoán / chuyến', 'money'), f('note', 'Ghi chú')]);
   def('incident', 'Sự cố', 'Tài xế', [
     f('code', 'Mã', 'code', { prefix: 'SC' }), f('kind', 'Loại', 'select', { options: ['Tai nạn giao thông', 'Hỏng xe dọc đường', 'Hư hỏng hàng hóa', 'Vi phạm kỷ luật', 'Bị phạt / CSGT giữ'] }),
