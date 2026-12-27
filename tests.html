@@ -597,6 +597,27 @@
       ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 
+    await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {
+      WA.confirm = () => true; login('admin'); const cu = SA.all('customer')[0], cost0 = SA.finance({}).cost;
+      const mk = (code, x) => SA.insert('cost_request', Object.assign({ code, date: U.today(), vehicle_id: drv.vehicle_id, driver_id: drv.id, amount: 111000, pay_method: 'Tài xế ứng trước', description: code, status: 'Chờ duyệt', item: 'Sửa xe', charge: 'Chi phí xe' }, x), 'Kế toán');
+      const press = async (id, why) => { WD.document.querySelector('.nav [data-t="money"]').click(); await sleep(60); dq('[data-del="' + id + '"]').click(); await sleep(30); const f = dq('#sheet-root form'); f.why.value = why; f.requestSubmit(); await sleep(200); };
+      const logs = a => SA.all('activity_log').filter(l => l.action === a);
+      const a = mk('DN-X1', {}); await sleep(200); await press(a.id, 'Nhập nhầm');
+      ok(SA.get('cost_request', a.id)._deleted, 'Chưa duyệt phải xoá được ngay'); ok(logs('Tài xế xoá').some(l => l.user === drv.name && /DN-X1.*111\.000.*Nhập nhầm/.test(l.record)), 'Thiếu nhật ký xoá');
+      const b = mk('DN-X2', { status: 'Đã chi', item: 'Vé cổng', charge: 'Chi hộ khách', customer_id: cu.id }); WA.TMG_BK.syncRequest(b); await sleep(200); await press(b.id, 'Sai cổng');
+      eq([!!SA.get('cost_request', b.id)._deleted, SA.get('cost_request', b.id).del_status], [false, 'Chờ duyệt xoá']); ok(logs('Tài xế xin xoá').length === 1); ok(/Đã xin xoá, chờ văn phòng/.test(WD.document.body.innerText));
+      ok(!WD.document.querySelector('[data-del="' + b.id + '"]'), 'Không gửi yêu cầu hai lần');
+      // Không đồng ý: giữ nguyên, tài xế thấy lý do
+      await openRec('cost_request', b.id); ok(!q3('.drawer [data-a="approveCost"]')); await clickAct('approveDelete'); q3('#rr').value = 'Đã xuất hoá đơn'; q3('#rj').click(); await sleep(200);
+      ok(!SA.get('cost_request', b.id)._deleted && SA.all('chi_ho').some(c => c.cost_request_id === b.id)); WD.document.querySelector('.nav [data-t="money"]').click(); await sleep(60); ok(/không cho xoá: Đã xuất hoá đơn/.test(WD.document.body.innerText)); ok(logs('Không cho xoá').length === 1);
+      // Xin lại, đồng ý: xoá cả khoản chi hộ đi kèm
+      await press(b.id, 'Sai thật'); await openRec('cost_request', b.id); await clickAct('approveDelete'); q3('#ap').click(); await sleep(200);
+      ok(SA.get('cost_request', b.id)._deleted && !SA.all('chi_ho').some(c => c.cost_request_id === b.id), 'Chi hộ chưa gỡ'); ok(logs('Duyệt xoá').some(l => /DN-X2.*Sai thật/.test(l.record)));
+      WD.document.querySelector('.nav [data-t="money"]').click(); await sleep(40); dq('[data-s="del"]').click(); await sleep(40); ok(/DN-X1/.test(WD.document.body.innerText) && /DN-X2/.test(WD.document.body.innerText), 'Tab Đã xoá');
+      eq(SA.finance({}).cost, cost0); WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40);
+      ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
     await t('Ứng lương trên App: ẩn hình thức/ảnh, duyệt 2 cấp, chi xong trừ đúng 1 lần vào bảng lương, không tính chi phí xe', async () => {
       const ym = U.today().slice(0, 7), prev = U.addMonths(ym, -1), cost0 = SA.finance({}).cost; WA.confirm = () => true;
       SA.all('salary').filter(s => s.driver_id === drv.id).forEach(s => SA.remove('salary', s.id)); await sleep(200);

@@ -485,17 +485,18 @@
       const r = Object.assign({ id: U.uid() }, rec, { created_at: U.stamp(), created_by: user || Store.userName(), updated_at: '', updated_by: '' });
       persist(c, [r]); log('Thêm', c, r, user); return r;
     },
-    update(c, id, patch, user) {
+    // lg = { action, record }: ghi nhật ký với nội dung riêng thay cho "Sửa" / "Xoá"
+    update(c, id, patch, user, lg) {
       refresh(c);
       const r = col(c).find(x => x.id === id); if (!r) return null;
       Object.assign(r, patch, { updated_at: U.stamp(), updated_by: user || Store.userName() });
-      persist(c, [r]); log('Sửa', c, r, user); return r;
+      persist(c, [r]); log(lg ? lg.action : 'Sửa', c, lg ? { code: lg.record } : r, user); return r;
     },
-    remove(c, id, user) { // xoá mềm -> thùng rác
+    remove(c, id, user, lg) { // xoá mềm -> thùng rác
       refresh(c);
       const r = col(c).find(x => x.id === id); if (!r || r._deleted) return;
       Object.assign(r, { _deleted: U.stamp(), _deleted_by: user || Store.userName() });
-      persist(c, [r]); log('Xoá', c, r, user);
+      persist(c, [r]); log(lg ? lg.action : 'Xoá', c, lg ? { code: lg.record } : r, user);
     },
     // Lấy liền n mã cho nhập hàng loạt (trên máy chủ: giữ chỗ 1 dải riêng => không trùng giữa các máy)
     async codes(c, prefix, n) {
@@ -653,6 +654,9 @@
   Store.SALARY_ADVANCE = 'Ứng lương (trừ vào lương)';
   Store.isSalaryAdvance = r => !!r && r.pay_method === Store.SALARY_ADVANCE;
   Store.costName = r => Store.isSalaryAdvance(r) ? 'Ứng lương' : r.item || Store.label('cost_category', r.category_id);
+  // Nội dung ghi nhật ký khi xoá đề nghị chi phí
+  Store.costLog = (r, why) => [r.code, Store.costName(r) || 'Chi phí', U.money(r.amount) + ' đ', r.cont_no, why && 'Lý do: ' + why].filter(Boolean).join(' · ');
+  Store.DEL_WAIT = 'Chờ duyệt xoá';
   // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
   Store.CHI_HO = 'Chi hộ khách';
   Store.COST_ITEMS = [['Phí nâng', Store.CHI_HO], ['Phí hạ', Store.CHI_HO], ['Vé cổng', Store.CHI_HO], ['Lấy cont rỗng', Store.CHI_HO], ['Sửa xe', 'Chi phí xe']];

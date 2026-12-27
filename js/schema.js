@@ -206,9 +206,10 @@
     f('acc_approver', 'Kế toán duyệt', 'text', { readonly: true }), f('acc_approved_at', 'Ngày kế toán duyệt', 'datetime', { readonly: true, list: false }),
     f('approver', 'QTV xác nhận', 'text', { readonly: true }), f('approved_at', 'Ngày xác nhận', 'datetime', { readonly: true, list: false }),
     f('reject_reason', 'Lý do từ chối', 'text', { list: false }),
+    f('del_status', 'Yêu cầu xoá', 'text', { readonly: true, badge: true }), f('del_reason', 'Lý do xin xoá', 'text', { readonly: true, list: false }), f('del_at', 'Ngày xin xoá', 'datetime', { readonly: true, list: false }), f('del_reply', 'Văn phòng trả lời', 'text', { readonly: true, list: false }),
     f('paid_at', 'Ngày chi', 'date', { readonly: true, list: false }), f('voucher_id', 'Phiếu chi', 'ref', { ref: 'payment_voucher', show: 'code', readonly: true, list: false }),
     f('source', 'Nguồn', 'select', { options: ['Web', 'App'], def: 'Web' })
-  ], { rowActions: ['approveCost'], note: 'Duyệt 2 cấp: Kế toán duyệt (không giới hạn số tiền) → Quản trị viên xác nhận. Chỉ đề nghị "Đã duyệt" / "Đã chi" được tính vào chi phí của xe. Đánh dấu "Đã chi" tự tạo phiếu chi. Ứng lương không tính vào chi phí xe, chi xong tự trừ vào bảng lương.' });
+  ], { rowActions: ['approveDelete', 'approveCost'], note: 'Duyệt 2 cấp: Kế toán duyệt (không giới hạn số tiền) → Quản trị viên xác nhận. Chỉ đề nghị "Đã duyệt" / "Đã chi" được tính vào chi phí của xe. Đánh dấu "Đã chi" tự tạo phiếu chi. Ứng lương không tính vào chi phí xe, chi xong tự trừ vào bảng lương.' });
 
   def('op_cost', 'Chi phí vận hành', 'Tài chính', [
     f('code', 'Mã', 'code', { prefix: 'CP' }), f('date', 'Ngày hạch toán', 'date', { def: 'today', required: true }),

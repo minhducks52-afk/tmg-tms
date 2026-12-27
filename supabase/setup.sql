@@ -134,6 +134,10 @@ begin
         when 'route' then array['status', 'km_start', 'actual_start', 'km_end', 'km_actual', 'actual_end', 'drop_date', 'note', 'updated_at', 'updated_by']
         when 'order' then array['status', 'drop_date', 'updated_at', 'updated_by']
         when 'vehicle' then array['state', 'odometer', 'updated_at', 'updated_by']
+        -- đề nghị chi phí của chính mình: chưa duyệt thì được xoá (vào thùng rác), đã duyệt thì chỉ được gửi yêu cầu xoá
+        when 'cost_request' then case when (od->>'driver_id') is distinct from public.tmg_driver() then '{}'::text[]
+          when od->>'status' = 'Chờ duyệt' then array['_deleted', '_deleted_by', 'updated_at', 'updated_by']
+          when new.data->>'del_status' = 'Chờ duyệt xoá' then array['del_status', 'del_reason', 'del_at', 'del_reply', 'updated_at', 'updated_by'] else '{}'::text[] end
         when 'salary' then case when s_new = 'Đã xác nhận' and od->>'status' = 'Gửi tài xế' then array['status', 'updated_at', 'updated_by'] else '{}'::text[] end
         else '{}'::text[] end;
       new.data := od || coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(new.data) e where e.key = any(keys)), '{}'::jsonb);
@@ -231,7 +235,7 @@ revoke all on function public._tmg_new_auth_user(text, text) from public, anon, 
 
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 3,
+    'ok', true, 'version', 4,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email)
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()
@@ -311,6 +315,9 @@ begin
   end loop;
 end $$;
 
+-- Người chưa đăng nhập không được gọi hàm đặt lại mật khẩu
+revoke execute on function public.tmg_set_password(uuid, text) from public, anon;
+grant execute on function public.tmg_set_password(uuid, text) to authenticated;
 grant execute on function public.tmg_status() to anon, authenticated;
 grant execute on function public.tmg_bootstrap_admin(text, text, text) to anon, authenticated;
 

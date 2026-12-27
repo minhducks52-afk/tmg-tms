@@ -280,6 +280,8 @@
     const ex = expiries().filter(x => x.days <= 30).length;
     const inc = Store.all('incident').filter(r => r.status === 'Chưa xử lý').length;
     if (pf) n.push({ icon: 'check', text: `<b>${pf}</b> đề nghị kế toán đã duyệt, chờ bạn xác nhận`, href: '#/m/cost_request?s=Kế toán đã duyệt' });
+    const pd = Store.all('cost_request').filter(r => r.del_status === Store.DEL_WAIT);
+    if (pd.length) n.push({ icon: 'trash', text: `<b>${pd.length}</b> yêu cầu xoá đề nghị chi phí của tài xế`, href: pd.length === 1 ? '#/m/cost_request?id=' + pd[0].id : '#/m/cost_request?f=del_status:' + Store.DEL_WAIT });
     if (pc) n.push({ icon: 'receipt', text: `<b>${pc}</b> đề nghị chi phí chờ kế toán duyệt`, href: '#/m/cost_request?s=Chờ duyệt' });
     if (pr) n.push({ icon: 'dollar', text: `<b>${pr}</b> doanh thu chờ xác nhận`, href: '#/m/revenue?s=Chờ xác nhận' });
     if (ex) n.push({ icon: 'clock', text: `<b>${ex}</b> giấy tờ sắp/đã hết hạn`, href: '#/p/rpt_expiry' });
@@ -290,7 +292,7 @@
     const b = $('#bn'); if (!b) return;
     const c = notifications().length; b.textContent = c || ''; b.style.display = c ? '' : 'none';
     const badge = (id, n) => { const e = $(`[data-badge="${id}"]`); if (e) { e.textContent = n; e.style.display = n ? '' : 'none'; } };
-    badge('cost_request', Store.all('cost_request').filter(r => r.status === 'Chờ duyệt' || (isFinal() && r.status === 'Kế toán đã duyệt')).length);
+    badge('cost_request', Store.all('cost_request').filter(r => r.del_status === Store.DEL_WAIT || r.status === 'Chờ duyệt' || (isFinal() && r.status === 'Kế toán đã duyệt')).length);
     badge('revenue', Store.all('revenue').filter(r => r.status === 'Chờ xác nhận').length);
     badge('incident', Store.all('incident').filter(r => r.status === 'Chưa xử lý').length);
   }
@@ -669,7 +671,7 @@
       }
     };
   }
-  const canStep = r => (r.status === 'Chờ duyệt' && canApprove()) || (r.status === 'Kế toán đã duyệt' && isFinal());
+  const canStep = r => r.del_status !== Store.DEL_WAIT && (r.status === 'Chờ duyệt' && canApprove()) || (r.status === 'Kế toán đã duyệt' && isFinal());
   // Đánh dấu "Đã chi" + tự tạo phiếu chi
   function markPaid(r, method) {
     const pc = Store.insert('payment_voucher', { code: Store.nextCode('payment_voucher', 'PC'), driver_id: r.driver_id || '', vehicle_id: r.vehicle_id || '', date: U.today(), amount: U.num(r.amount), method: method || 'Tiền mặt', kind: Store.isSalaryAdvance(r) ? 'Ứng lương' : 'Thanh toán chi phí', cost_request_id: r.id, note: 'Chi đề nghị ' + (r.code || '') + (r.description ? ' - ' + r.description : '') });
@@ -689,8 +691,30 @@
     return { reqs, pending, fuels, advance, spent, balance: advance - spent }; // balance > 0: tài xế hoàn lại; < 0: công ty trả thêm
   }
   const ROW_ACTIONS = {
+    // Tài xế xin xoá đề nghị đã duyệt: văn phòng đồng ý thì vào Thùng rác, không thì giữ nguyên
+    approveDelete: {
+      show: r => r.del_status === Store.DEL_WAIT, icon: () => 'trash', label: () => 'Duyệt yêu cầu xoá',
+      run(r, draw) {
+        if (!canApprove()) return alert('Vai trò của bạn không có quyền duyệt xoá.');
+        const pc = Store.all('payment_voucher').find(p => p.cost_request_id === r.id), sal = r.salary_id && Store.get('salary', r.salary_id), ch = Store.all('chi_ho').find(c => c.cost_request_id === r.id);
+        const stop = sal && !sal._deleted && !['Tạo mới', 'Gửi tài xế', 'Đã hủy'].includes(sal.status) ? `Khoản này đã trừ vào bảng lương ${sal.code || ''} mà tài xế đã xác nhận nên không xoá được.` : ch && Store.paidOf('chi_ho', ch.id) ? 'Khách đã thanh toán khoản chi hộ này nên không xoá được.' : '';
+        reviewModal('Duyệt yêu cầu xoá của tài xế', [['Mã', esc(r.code)], ['Tài xế', esc(Store.label('driver', r.driver_id))], ['Khoản chi', esc(Store.costName(r))], ['Số tiền', `<b>${U.money(r.amount)} đ</b>`], ['Trạng thái', esc(r.status)], ['Nội dung', esc(r.description)], ['Lý do xin xoá', `<b>${esc(r.del_reason)}</b>`]].concat(ch ? [['Chi hộ', esc(ch.code) + ' — sẽ gỡ theo']] : []), r.image,
+          (ok, p) => {
+            if (ok === true) {
+              Store.remove('cost_request', r.id, null, { action: 'Duyệt xoá', record: Store.costLog(r, r.del_reason) });
+              AFTER_SAVE.cost_request(Store.get('cost_request', r.id));
+              if (pc && p && p.pc) Store.remove('payment_voucher', pc.id);
+              toast('Đã xoá ' + r.code);
+            } else { Store.update('cost_request', r.id, { del_status: 'Không cho xoá', del_reply: ok }, null, { action: 'Không cho xoá', record: Store.costLog(r, ok) }); toast('Đã giữ lại ' + r.code); }
+            draw && draw(); refreshBell();
+          }, {
+            html: (pc ? `<div class="hint" style="margin-top:14px">Đề nghị này đã chi tiền bằng phiếu ${esc(pc.code)}.</div><label style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" id="rvP"> Xoá cả phiếu chi ${esc(pc.code)} (chỉ chọn khi đã thu lại tiền)</label>` : '') + `<div class="err" id="rvE">${esc(stop)}</div>`,
+            read: layer => stop ? false : { pc: !!($('#rvP', layer) || {}).checked }
+          });
+      }
+    },
     approveCost: {
-      show: r => ['Chờ duyệt', 'Kế toán đã duyệt', 'Đã duyệt'].includes(r.status),
+      show: r => r.del_status !== Store.DEL_WAIT && ['Chờ duyệt', 'Kế toán đã duyệt', 'Đã duyệt'].includes(r.status),
       icon: r => r.status === 'Đã duyệt' ? 'dollar' : 'check',
       label: r => r.status === 'Chờ duyệt' ? 'Duyệt / từ chối' : r.status === 'Kế toán đã duyệt' ? 'Xác nhận duyệt (QTV)' : 'Đánh dấu đã chi',
       run(r, draw) {
@@ -914,7 +938,10 @@
   }
   const AFTER_SAVE = {
     // Đề nghị chi phí "Chi hộ khách" đã duyệt -> tự ghi / sửa / gỡ ở mục Chi hộ
-    cost_request: (r, old) => TMG_BK.syncRequest(r || (old && Store.get('cost_request', old.id))),
+    cost_request: (r, old) => {
+      const x = r || (old && Store.get('cost_request', old.id)); TMG_BK.syncRequest(x);
+      const s = x && x.salary_id && Store.get('salary', x.salary_id); if (s && ['Tạo mới', 'Gửi tài xế'].includes(s.status)) Store.linkSalaryAdvances(s.id);
+    },
     // Bảng lương nhập tay: tự trừ các khoản ứng lương qua App đã chi, chưa trừ
     salary: (r, old) => { if (!r) return; const n = Store.linkSalaryAdvances(r.id, !old); if (n && U.num(n.app_advance) !== U.num(old && old.app_advance)) toast('Đã trừ ứng lương qua App ' + U.money(n.app_advance) + ' đ'); },
     // Đơn hàng: tự ghi doanh thu cước (đơn hoàn thành) và chi hộ nâng/hạ
