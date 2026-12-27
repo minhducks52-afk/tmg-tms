@@ -229,7 +229,7 @@
     return `<div class="sec"><h2>Tiền tạm ứng</h2><a data-tab="money" data-sub="adv">Chi tiết</a></div>${advLeft() < 0 ? `<div class="card"><div class="t"><span>Bạn đã chi hộ công ty</span><b class="amt" style="color:var(--bad)">${U.money(-advLeft())} đ</b></div><div class="m">Lần công ty ứng tiền tiếp theo sẽ tự trừ số này.</div></div>` : ''}` + list.map(a => {
       const pct = U.num(a.pv.amount) ? Math.min(100, Math.round(a.used / U.num(a.pv.amount) * 100)) : 0;
       return `<div class="card"><div class="t"><div><b>${esc(a.pv.code)}</b>${a.pv.purpose ? ' · ' + esc(a.pv.purpose) : ''}<div class="m">${U.date(a.pv.date)} · Ứng ${U.money(a.pv.amount)} đ · Đã dùng ${U.money(a.used)} đ${a.moves.map(m => m.to === a.pv.id ? `<br>Trừ ${U.money(m.a)} đ bạn đã chi hộ từ phiếu trước` : `<br>Phần âm ${U.money(m.a)} đ đã trừ vào phiếu sau`).join('')}</div></div><div style="text-align:right"><div class="amt" style="color:${a.remain < 0 ? 'var(--bad)' : 'var(--ok)'}">${a.remain < 0 ? 'Âm ' + U.money(-a.remain) : 'Còn ' + U.money(a.remain)}</div></div></div>
-        <div style="height:6px;border-radius:3px;background:var(--line,#e5e7eb);margin-top:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${a.remain < 0 ? 'var(--bad)' : 'var(--brand,#e8202e)'}"></div></div></div>`;
+        <div style="height:6px;border-radius:3px;background:var(--line,#e5e7eb);margin-top:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${a.remain < 0 ? 'var(--bad)' : 'var(--brand,#1557c0)'}"></div></div></div>`;
     }).join('');
   }
   // Lương tạm tính tháng này: hiện tới khi văn phòng gửi bảng lương chính thức của tháng
