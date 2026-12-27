@@ -681,6 +681,47 @@
       ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 
+    await t('Kế toán duyệt phí nâng / hạ: tự điền vào đơn, sửa được khoản chi / số tiền / đơn khi tài xế nhập sai', async () => {
+      WA.confirm = () => true; login('ketoan'); const cu = SA.all('customer')[0], td = U.today(), mk = (n, x) => SA.insert('order', Object.assign({ code: n, name: n, status: 'Đang vận chuyển', customer_id: cu.id, vehicle_id: drv.vehicle_id, driver_id: drv.id, pickup_date: td }, x));
+      const o1 = mk('DN-O1', { order_no: 'TSTU1010101' }), o2 = mk('DN-O2', { order_no: 'TSTU2020202' }), O = o => SA.get('order', o.id), T = o => { const x = WA.TMG_BK.chihoOfOrder(O(o)); return [x.lift, x.drop, x.total]; };
+      const rq = (n, x) => SA.insert('cost_request', Object.assign({ code: n, date: td, vehicle_id: drv.vehicle_id, driver_id: drv.id, item: 'Phí nâng', charge: 'Chi hộ khách', order_id: o1.id, cont_no: 'TSTU1010101', customer_id: cu.id, inv_no: 'N-1', amount: 1200000, pay_method: 'Tài xế ứng trước', description: 'Phí nâng TSTU1010101', status: 'Chờ duyệt' }, x));
+      const open = async r => { await openRec('cost_request', r.id); await clickAct('approveCost'); }, set = (id, v) => { const e = q3('#' + id); e.value = v; e.dispatchEvent(new WA.Event(e.tagName === 'SELECT' ? 'change' : 'input')); };
+      // Đúng: kế toán bấm duyệt là vào đơn ngay, không nhập lại
+      const a = rq('DN-A'); await open(a); ok(/điền vào ô Phí nâng của đơn DN-O1/.test(q3('#rvH').textContent)); q3('#ap').click(); await sleep(80);
+      eq([SA.get('cost_request', a.id).status, O(o1).lift_fee, O(o1).lift_inv, T(o1)], ['Kế toán đã duyệt', 1200000, 'N-1', [1200000, 0, 1200000]]);
+      await openRec('order', o1.id); d3.querySelector('.drawer [data-x="edit"]').click(); await sleep(40); eq(q3('#mf').elements.lift_fee.value, '1.200.000', 'Ô phí nâng trên đơn'); q3('#mf').requestSubmit(); await sleep(80); eq(T(o1), [1200000, 0, 1200000], 'Lưu lại đơn bị cộng đôi');
+      // Tài xế nhập sai: thật ra là phí hạ của đơn khác, 950.000, HĐ H-9
+      const b = rq('DN-B', { amount: 9500000 }); await open(b); set('rvI', 'item:Phí hạ'); set('rvA', '950000'); set('rvO', o2.id); set('rvN', 'H-9'); q3('#ap').click(); await sleep(80);
+      const B = SA.get('cost_request', b.id); eq([B.item, B.amount, B.order_id, B.cont_no, B.description], ['Phí hạ', 950000, o2.id, 'TSTU2020202', 'Phí hạ TSTU1010101']); eq([O(o2).drop_fee, O(o2).drop_inv, T(o2), T(o1)], [950000, 'H-9', [0, 950000, 950000], [1200000, 0, 1200000]]);
+      ok(SA.all('activity_log').some(l => l.action === 'Sửa khi duyệt' && /Phí nâng → Phí hạ.*950\.000/.test(l.record)), 'Nhật ký sửa'); await sleep(150); WD.document.querySelector('.nav [data-t="money"]').click(); await sleep(60); ok(/Văn phòng sửa: Phí nâng → Phí hạ/.test(WD.document.body.innerText), 'Tài xế phải thấy đã sửa');
+      // Quản trị viên từ chối: gỡ khỏi đơn. Hai lần nâng thì cộng dồn. Số văn phòng tự nhập thì không bị đè
+      login('admin'); await open(a); q3('#rr').value = 'Sai'; q3('#rj').click(); await sleep(80); eq([O(o1).lift_fee || 0, O(o1).lift_inv || '', T(o1)], [0, '', [0, 0, 0]], 'Từ chối phải gỡ khỏi đơn');
+      for (const [n, m] of [['DN-C', 300000], ['DN-D', 450000]]) { await open(rq(n, { amount: m, inv_no: n })); q3('#ap').click(); await sleep(80); } eq([O(o1).lift_fee, O(o1).lift_inv, T(o1)[2]], [750000, 'DN-C, DN-D', 750000]);
+      const o3 = mk('DN-O3', { order_no: 'TSTU3030303', lift_fee: 800000, lift_inv: 'VP' }); WA.TMG_BK.syncOrder(o3); await open(rq('DN-E', { order_id: o3.id, amount: 800000 })); q3('#ap').click(); await sleep(80); eq([O(o3).lift_fee, O(o3).lift_inv, T(o3)[2]], [800000, 'VP', 800000]);
+      // Chi hộ nhập tay ở mục Chi hộ không bị mất
+      const o4 = mk('DN-O4', { order_no: 'TSTU4040404' }); SA.insert('chi_ho', { code: 'CH-TAY', date: td, customer_id: cu.id, order_id: o4.id, cont_no: 'TSTU4040404', kind: 'Phí nâng', lift: 1000000, drop: 0, deposit: 0, amount: 1000000 }); await open(rq('DN-F', { order_id: o4.id, item: 'Phí hạ', amount: 600000 })); q3('#ap').click(); await sleep(80); eq(T(o4), [1000000, 600000, 1600000], 'Mất chi hộ nhập tay');
+      SA.all('cost_request').filter(r => /^DN-[A-F]$/.test(r.code)).forEach(r => { SA.remove('cost_request', r.id); WA.TMG_BK.syncRequest(SA.get('cost_request', r.id)); }); eq([T(o1)[2], T(o2)[2]], [0, 0]); [o1, o2, o3, o4].forEach(o => SA.remove('order', o.id)); SA.all('chi_ho').filter(c => [o3.id, o4.id].includes(c.order_id)).forEach(c => SA.remove('chi_ho', c.id)); await sleep(150);
+      WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
+    await t('Theo dõi dầu: đầu kỳ + đổ thêm − cuối kỳ so với dầu tính trên đơn, chuyển kỳ, không cộng vào chi phí', async () => {
+      login('admin'); const v = SA.insert('vehicle', { plate: '99D-DAU.01', fuel_norm: 30, driver_id: '' }), cu = SA.all('customer')[0], ym = '2033-04', cost0 = SA.finance({}).cost, G = m => SA.fuelBook(v.id, m || ym);
+      SA.insert('fuel_stock', { vehicle_id: v.id, month: '2033-03', open_l: 10, close_l: 100 }); SA.insert('route_fuel', { code: 'NL-1', date: ym + '-02', vehicle_id: v.id, fuel_type: 'Dầu Diesel 0,05S-II', liters: 200, price: 20000, total: 4000000 }); SA.insert('route_fuel', { code: 'NL-2', date: ym + '-20', vehicle_id: v.id, fuel_type: 'Khí thải Ure', liters: 20, price: 10000, total: 200000 });
+      const mk = (n, d, x) => SA.insert('order', Object.assign({ code: n, name: n, status: 'Hoàn thành', customer_id: cu.id, vehicle_id: v.id, pickup_date: ym + d, drop_date: ym + d }, x)), o1 = mk('DAU-1', '-03'), o2 = mk('DAU-2', '-09'); mk('DAU-3', '-10', { status: 'Đang vận chuyển', fuel_l: 500, fuel_price: 20000 });
+      SA.insert('route', { code: 'CX-DAU', status: 'Hoàn thành', vehicle_id: v.id, order_ids: [o1.id], km_actual: 400, pickup_date: ym + '-03' });
+      eq([G().open, G().carried, G().fillL, G().noFuel, G().diff], [100, true, 200, 2, null], 'Đầu kỳ lấy từ cuối tháng trước');
+      // Tính dầu theo định mức 400 km × 30 = 120 lít; đơn 2 nhập theo tiền
+      await openRec('order', o1.id); await clickAct('setFuel'); eq(q3('#fu').elements.p.value, '20.000', 'Giá lần đổ gần nhất'); q3('#fuS').click(); q3('#fu').requestSubmit(); await sleep(60); eq([SA.get('order', o1.id).fuel_l, SA.get('order', o1.id).fuel_cost], [120, 2400000]);
+      await openRec('order', o2.id); await clickAct('setFuel'); const f = q3('#fu').elements; f.m.value = '2600000'; f.m.dispatchEvent(new WA.Event('input')); eq(f.l.value, '130'); q3('#fu').requestSubmit(); await sleep(60);
+      eq([G().est, G().estM, G().left, G().noFuel], [250, 5000000, 50, 0]);
+      // Đo cuối kỳ còn 20 lít: thực dùng 280, hao hơn tính 30 lít = 600.000 đ
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/fuel_track'; await sleep(80); const m = q3('#ftm'); m.value = ym; m.dispatchEvent(new WA.Event('change')); await sleep(60); q3('[data-k="' + v.id + '"]').click(); await sleep(40);
+      q3('#fk').elements.close_l.value = '999'; q3('#fk').requestSubmit(); ok(/không thể lớn hơn/.test(q3('#fkE').textContent)); q3('#fk').elements.close_l.value = '20'; q3('#fk').requestSubmit(); await sleep(80);
+      eq([G().used, G().diff, G().diffM, G('2033-05').open], [280, 30, 600000, 20]); q3('[data-v="' + v.id + '"]').click(); await sleep(60); const txt = d3.querySelector('.content').innerText; ok(/Xe hao hơn tính/.test(txt) && /DAU-1/.test(txt) && !/DAU-3/.test(txt), 'Trang theo dõi dầu');
+      eq(SA.finance({}).cost - cost0, 4200000, 'Dầu tính trên đơn không được cộng vào chi phí');
+      SA.all('order').filter(o => o.vehicle_id === v.id).forEach(o => SA.remove('order', o.id)); SA.all('route').filter(o => o.vehicle_id === v.id).forEach(o => SA.remove('route', o.id)); SA.all('route_fuel').filter(o => o.vehicle_id === v.id).forEach(o => SA.remove('route_fuel', o.id)); SA.remove('vehicle', v.id); ok(!A.errors.length, A.errors.join('\n'));
+    });
+
     await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {
       WA.confirm = () => true; login('admin'); const cu = SA.all('customer')[0], cost0 = SA.finance({}).cost;
       const mk = (code, x) => SA.insert('cost_request', Object.assign({ code, date: U.today(), vehicle_id: drv.vehicle_id, driver_id: drv.id, amount: 111000, pay_method: 'Tài xế ứng trước', description: code, status: 'Chờ duyệt', item: 'Sửa xe', charge: 'Chi phí xe' }, x), 'Kế toán');

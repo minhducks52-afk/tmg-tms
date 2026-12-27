@@ -37,6 +37,7 @@
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5', chev: 'M9 6l6 6-6 6', sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
     moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z', panel: 'M3 4h18v16H3zM9 4v16', filter: 'M3 5h18l-7 8v6l-4 2v-8z',
     cols: 'M3 4h18v16H3zM9 4v16M15 4v16', logout: 'M9 21H4V3h5M16 17l5-5-5-5M21 12H9', alert: 'M12 2L1 21h22zM12 9v5M12 17.5v.01',
+    fuel: 'M4 21V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v17M3 21h12M6 8h6M14 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3',
     clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2', receipt: 'M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2zM9 7h6M9 11h6M9 15h4',
     undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8', inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z', ext: 'M14 3h7v7M21 3l-9 9M19 14v7H3V5h7'
   };
@@ -671,17 +672,44 @@
   };
   // Hộp duyệt: chọn tính vào Chi hộ khách hay Chi phí xe, và khách hàng
   function chargeBox(r) {
-    if (Store.isSalaryAdvance(r)) return {};
-    const o = TMG_BK.orderFor(r), ch = o ? TMG_BK.chihoOfOrder(o) : null, cust = (o && o.customer_id) || r.customer_id || '';
+    const sal = Store.isSalaryAdvance(r), o0 = TMG_BK.orderFor(r), opt = (v, l, on) => `<option value="${esc(v)}" ${on ? 'selected' : ''}>${esc(l)}</option>`;
+    const since = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+    const os = Store.all('order').filter(o => o.status !== 'Hủy' && o.vehicle_id === r.vehicle_id && (o.drop_date || o.pickup_date || U.today()) >= since && o.id !== (o0 || {}).id).sort((a, b) => String(b.pickup_date).localeCompare(String(a.pickup_date))).slice(0, 60);
+    if (o0) os.unshift(o0);
+    const cur = r.item ? 'item:' + r.item : r.category_id ? 'cat:' + r.category_id : '';
+    const fd = (l, x, id = '') => `<div class="field" style="margin-top:10px" ${id}><label>${l}</label>${x}</div>`;
     return {
-      html: `<div class="field" style="margin-top:14px"><label for="rvC">Tính vào</label><select id="rvC">${['Chi phí xe', Store.CHI_HO].map(x => `<option ${x === (r.charge || 'Chi phí xe') ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-        <div id="rvB"><div class="field" style="margin-top:10px"><label for="rvK">Khách hàng trả lại</label><select id="rvK" ${o ? 'disabled' : ''}><option value=""></option>${Store.all('customer').map(c => `<option value="${c.id}" ${c.id === cust ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-        <div class="hint">${o ? `Đơn ${esc(Store.orderName(o))}: chi hộ hiện có — nâng ${U.money(ch.lift)}, hạ ${U.money(ch.drop)}, khác ${U.money(ch.dep)} đ.` : 'Chưa có đơn hàng khớp số container: chọn khách. Nhập đơn sau thì hệ thống tự gắn.'}</div></div><div class="err" id="rvE"></div>`,
-      init(layer) { const s = $('#rvC', layer), f = () => { $('#rvB', layer).style.display = s.value === Store.CHI_HO ? '' : 'none'; }; s.onchange = f; f(); },
+      html: `<div class="sec-t" style="margin-top:14px">Kiểm tra / sửa trước khi duyệt</div>` + (sal ? '' : fd('Khoản chi', `<select id="rvI">${cur ? '' : opt('', 'Chi phí khác', true)}${Store.COST_ITEMS.map(([n]) => opt('item:' + n, n, cur === 'item:' + n)).join('')}${Store.all('cost_category').map(c => opt('cat:' + c.id, c.name, cur === 'cat:' + c.id)).join('')}</select>`)) + fd('Số tiền (đ)', `<input id="rvA" inputmode="numeric" value="${U.money(r.amount)}">`) +
+        (sal ? '' : fd('Đơn hàng', `<select id="rvO">${opt('', '— Chưa có đơn —', !o0)}${os.map(o => opt(o.id, Store.orderName(o) + ' · ' + Store.label('customer', o.customer_id) + ' · ' + U.date(o.pickup_date), o === o0)).join('')}</select>`) + fd('Số hoá đơn', `<input id="rvN" value="${esc(r.inv_no || '')}">`, 'data-inv') +
+          fd('Tính vào', `<select id="rvC">${['Chi phí xe', Store.CHI_HO].map(x => opt(x, x, x === (r.charge || 'Chi phí xe'))).join('')}</select>`) + `<div id="rvB">${fd('Khách hàng trả lại', `<select id="rvK">${opt('', '', false)}${Store.all('customer').map(c => opt(c.id, c.name, c.id === ((o0 && o0.customer_id) || r.customer_id))).join('')}</select>`)}</div><div class="hint" id="rvH" style="margin-top:8px"></div>`) + '<div class="err" id="rvE"></div>',
+      init(layer) {
+        $('#rvA', layer).oninput = e => { e.target.value = e.target.value === '' ? '' : U.money(U.num(e.target.value)); if (!sal) hint(); };
+        if (sal) return;
+        const I = $('#rvI', layer), C = $('#rvC', layer), O = $('#rvO', layer), K = $('#rvK', layer);
+        const hint = () => {
+          const o = Store.get('order', O.value), ch = C.value === Store.CHI_HO, n = I.value.slice(5), fee = n === 'Phí nâng' ? 'Phí nâng' : n === 'Phí hạ' ? 'Phí hạ' : '';
+          $('#rvB', layer).style.display = ch ? '' : 'none'; $('[data-inv]', layer).style.display = fee ? '' : 'none';
+          if (o && o.customer_id) K.value = o.customer_id; K.disabled = !!(o && o.customer_id);
+          const t = o && TMG_BK.chihoOfOrder(o);
+          $('#rvH', layer).textContent = !ch ? 'Tính vào chi phí của xe.' : !o ? 'Chưa có đơn hàng: chọn khách. Nhập đơn sau thì hệ thống tự gắn theo số container.' : `Duyệt xong tự ${fee ? `điền vào ô ${fee} của đơn` : 'cộng vào chi hộ của đơn'} ${Store.orderName(o)}, không phải nhập lại. Đơn đang có: nâng ${U.money(t.lift)}, hạ ${U.money(t.drop)}, khác ${U.money(t.dep)} đ.`;
+        };
+        I.onchange = () => { const it = Store.COST_ITEMS.find(([n]) => 'item:' + n === I.value); C.value = it ? it[1] : 'Chi phí xe'; hint(); }; C.onchange = O.onchange = hint; hint();
+      },
       read(layer) {
-        const charge = $('#rvC', layer).value, k = $('#rvK', layer).value;
-        if (charge === Store.CHI_HO && !k) { $('#rvE', layer).textContent = 'Chi hộ phải chọn khách hàng'; return false; }
-        return charge === Store.CHI_HO ? { charge, customer_id: k, order_id: o ? o.id : '' } : { charge };
+        const err = t => { $('#rvE', layer).textContent = t; return false; }, p = {}, diff = [];
+        const amt = U.num($('#rvA', layer).value); if (amt <= 0) return err('Nhập số tiền');
+        if (amt !== U.num(r.amount)) { p.amount = amt; diff.push(U.money(r.amount) + ' đ → ' + U.money(amt) + ' đ'); }
+        if (!sal) {
+          const iv = $('#rvI', layer).value, oid = $('#rvO', layer).value, k = $('#rvK', layer).value, no = $('#rvN', layer).value.trim();
+          p.charge = $('#rvC', layer).value;
+          if (p.charge === Store.CHI_HO && !k) return err('Chi hộ phải chọn khách hàng');
+          if (iv !== cur) { const was = Store.costName(r) || 'Chi phí khác'; Object.assign(p, { item: iv.startsWith('item:') ? iv.slice(5) : '', category_id: iv.startsWith('cat:') ? iv.slice(4) : '' }); const now = Store.costName(p) || 'Chi phí khác'; diff.unshift(was + ' → ' + now); if (String(r.description || '').startsWith(was)) p.description = now + r.description.slice(was.length); }
+          const o = Store.get('order', oid); p.order_id = oid; if (o) p.cont_no = o.order_no || ''; if (o && o.id !== (o0 || {}).id) { diff.push('đơn ' + Store.orderName(o)); const t = Store.tripOf(o.id); if (t) p.route_id = t.id; } else if (!o && o0) { p.cont_no = ''; diff.push('bỏ khỏi đơn ' + Store.orderName(o0)); }
+          if (p.charge === Store.CHI_HO) p.customer_id = k;
+          if (no !== (r.inv_no || '')) { p.inv_no = no; diff.push('số HĐ ' + (no || 'trống')); }
+        }
+        if (diff.length) p.adjust_note = 'Văn phòng sửa: ' + diff.join('; ');
+        return p;
       }
     };
   }
@@ -744,7 +772,7 @@
           ['Mã', esc(r.code)], ['Xe', esc(Store.label('vehicle', r.vehicle_id))], ['Tài xế', esc(Store.label('driver', r.driver_id))], ['Khoản mục', esc(Store.costName(r))],
           ['Số tiền', `<b>${U.money(r.amount)} đ</b>`], ['Ngày', U.date(r.date)], ['Nội dung', esc(r.description)], ['Hình thức', esc(r.pay_method)]
         ].concat(r.cont_no ? [['Container', esc(r.cont_no)]] : [], r.inv_no ? [['Số hoá đơn', esc(r.inv_no)]] : []).concat(Store.isSalaryAdvance(r) ? [['Trừ vào lương tháng', esc(Store.advanceMonth(r))], ['Lương cơ bản', U.money((Store.get('driver', r.driver_id) || {}).base_salary) + ' đ'], ['Đã ứng, chưa trừ', U.money(Store.openSalaryAdvances(r.driver_id).reduce((s, x) => s + U.num(x.amount), 0)) + ' đ']] : []).concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · còn ${U.money(Store.advanceUse(pv).remain)} đ<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? (Store.isSalaryAdvance(r) ? 'Đã duyệt, chờ chi tiền (trừ vào lương sau khi chi)' : 'Đã duyệt') : 'Chuyển Quản trị viên xác nhận']]), r.image,
-        (ok, patch) => { approveRec(patch ? Store.update('cost_request', r.id, patch) : r, ok); const n = Store.get('cost_request', r.id); toast(ok === true ? (n.status === 'Đã duyệt' ? 'Đã duyệt ' : 'Kế toán đã duyệt, chờ QTV xác nhận: ') + r.code + (Store.isChiHo(n) && n.status !== 'Kế toán đã duyệt' ? ' — đã vào Chi hộ' : '') : 'Đã từ chối ' + r.code); draw && draw(); refreshBell(); }, chargeBox(r));
+        (ok, patch) => { approveRec(patch ? Store.update('cost_request', r.id, patch, null, patch.adjust_note ? { action: 'Sửa khi duyệt', record: r.code + ' · ' + patch.adjust_note } : null) : r, ok); const n = Store.get('cost_request', r.id); toast(ok === true ? (n.status === 'Đã duyệt' ? 'Đã duyệt ' : 'Kế toán đã duyệt, chờ QTV xác nhận: ') + r.code + (Store.isChiHo(n) ? n.order_id ? ' — đã cộng vào đơn ' + Store.orderName(Store.get('order', n.order_id)) : ' — đã vào Chi hộ' : '') : 'Đã từ chối ' + r.code); draw && draw(); refreshBell(); }, chargeBox(r));
       },
       bulk: {
         label: 'Duyệt', ok: r => canStep(r) && !needCust(r), // chi hộ chưa rõ khách phải mở từng phiếu để chọn
@@ -818,6 +846,28 @@
       show: r => r.approve !== 'Đã phê duyệt' && r.status === 'Hoàn thành', icon: () => 'check', label: () => 'Phê duyệt chuyến',
       run(r, draw) { Store.update('route', r.id, { approve: 'Đã phê duyệt' }); toast('Đã phê duyệt chuyến ' + r.code); draw && draw(); },
       bulk: { label: 'Phê duyệt', ok: r => r.approve !== 'Đã phê duyệt' && r.status === 'Hoàn thành', run(list) { list.forEach(r => Store.update('route', r.id, { approve: 'Đã phê duyệt' })); toast(`Đã phê duyệt ${list.length} chuyến`); } }
+    },
+    // Dầu tính cho chuyến: chỉ để đối chiếu với dầu thực đổ (Theo dõi dầu), không tính thêm vào chi phí
+    setFuel: {
+      show: r => r.status !== 'Hủy' && !!r.vehicle_id, icon: () => 'fuel', label: r => U.num(r.fuel_l) ? 'Sửa dầu chuyến' : 'Tính dầu chuyến',
+      run(r, draw) {
+        const t = Store.tripOf(r.id), v = Store.get('vehicle', r.vehicle_id) || {}, norm = Store.fuelNorm(v, r.move_type === 'Rỗng'), km = U.num(t && t.km_actual), sug = Math.round(km * norm / 10) / 10, price0 = U.num(r.fuel_price) || Store.fuelPrice(r.vehicle_id, r.drop_date || r.pickup_date);
+        overlay(`<form class="modal sm" id="fu" novalidate><div class="m-h"><div style="flex:1"><div class="sub">${esc(Store.orderName(r))} · ${esc(v.plate || '')}</div><h3>Dầu tính cho chuyến</h3></div><button type="button" class="btn ghost icon" data-close>${ic('x')}</button></div>
+          <div class="m-b"><div class="field" style="margin-bottom:10px"><label>Số lít</label><input name="l" type="number" step="0.01" min="0" value="${U.num(r.fuel_l) || ''}"></div>
+          <div class="field" style="margin-bottom:10px"><label>Giá dầu (đ/lít)</label><input name="p" inputmode="numeric" value="${price0 ? U.money(price0) : ''}"></div>
+          <div class="field" style="margin-bottom:10px"><label>Tiền dầu (đ)</label><input name="m" inputmode="numeric" value="${U.num(r.fuel_cost) ? U.money(r.fuel_cost) : ''}"><div class="hint">Nhập số lít thì tự ra tiền, hoặc nhập tiền thì tự ra số lít.</div></div>
+          ${sug ? `<button type="button" class="btn sm" id="fuS">Theo định mức: ${km} km × ${norm} lít/100km = ${sug} lít</button>` : `<div class="hint">${norm ? 'Chuyến chưa có km nên chưa gợi ý được theo định mức.' : 'Xe chưa có định mức dầu (sửa ở hồ sơ xe) nên chưa gợi ý được.'}</div>`}
+          <div class="err" id="fuE"></div></div><div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">${ic('check')} Lưu</button></div></form>`, (layer, close) => {
+          const f = $('#fu', layer).elements, L = () => Number(f.l.value) || 0, P = () => U.num(f.p.value), toM = () => { f.m.value = L() && P() ? U.money(Math.round(L() * P())) : ''; };
+          f.l.oninput = toM; f.p.oninput = () => { f.p.value = f.p.value === '' ? '' : U.money(P()); toM(); };
+          f.m.oninput = () => { const m = U.num(f.m.value); f.m.value = f.m.value === '' ? '' : U.money(m); if (P()) f.l.value = m ? Math.round(m / P() * 100) / 100 : ''; };
+          if ($('#fuS', layer)) $('#fuS', layer).onclick = () => { f.l.value = sug; toM(); };
+          $('#fu', layer).onsubmit = e => {
+            e.preventDefault(); if (!L() || !P()) { $('#fuE', layer).textContent = 'Nhập số lít và giá dầu'; return; }
+            Store.update('order', r.id, { fuel_l: L(), fuel_price: P(), fuel_cost: U.num(f.m.value) || Math.round(L() * P()) }); close(); toast('Đã lưu dầu tính cho chuyến'); draw && draw();
+          };
+        });
+      }
     },
     // Phê duyệt / quyết toán chuyến ngay từ dòng đơn hàng
     tripApprove: {
@@ -1356,6 +1406,45 @@
     },
 
     // Dầu: định mức (km chuyến hoàn thành × lít/100km) so với lít thực đổ
+    // Theo dõi dầu theo xe, theo tháng: đầu kỳ + đổ thêm − cuối kỳ = thực dùng, so với dầu tính trên các đơn đã chạy
+    fuelTrack(el) {
+      const st = PAGES._ft = PAGES._ft || { ym: U.today().slice(0, 7), v: '' }, redraw = () => PAGES.fuelTrack(el), n1 = x => (Math.round(x * 10) / 10).toLocaleString('vi-VN');
+      const rows = Store.all('vehicle').map(v => Object.assign({ v }, Store.fuelBook(v.id, st.ym)));
+      const sg = (x, f) => `<span class="${x > 0 ? 'neg' : x < 0 ? 'pos' : ''}">${x > 0 ? '+' : ''}${f(x)}</span>`;
+      const flag = r => r.noFuel ? chip(`${r.noFuel} đơn chưa tính dầu`, 'warn') : !r.orders.length ? chip('Chưa có đơn chạy xong') : r.left < 0 ? chip('Tính vượt số dầu xe có', 'bad') : r.close == null ? chip('Chưa đo dầu cuối kỳ', 'warn') : Math.abs(r.diff) <= r.est * 0.05 ? chip('Khớp', 'ok') : r.diff > 0 ? chip('Xe hao hơn tính ' + pct(r.diff, r.est), 'bad') : chip('Xe hao ít hơn tính ' + pct(-r.diff, r.est), 'info');
+      const sel = rows.find(r => r.v.id === st.v);
+      el.innerHTML = head('Theo dõi dầu', 'Dầu đầu kỳ + đổ thêm − còn cuối kỳ = dầu thực dùng. So với dầu bạn tính trên các đơn đã chạy xong trong tháng để biết chênh lệch.', `<button class="btn" id="px">${ic('dl')} Xuất Excel</button>`) + `
+        <div class="card" style="margin-bottom:16px"><div class="toolbar"><input type="month" class="input sm" id="ftm" value="${st.ym}" style="width:auto"><span class="muted" style="font-size:13px">Chênh lệch dấu <b>+</b>: xe dùng nhiều hơn bạn tính. Lệch trong 5% coi là khớp. Số lớn tính bằng lít.</span></div></div>
+        <div class="card" style="overflow:auto"><table class="grid"><thead><tr>${['Biển số', 'Đầu kỳ', 'Đổ thêm', 'Tính theo đơn', 'Phải còn', 'Còn thực tế', 'Thực dùng', 'Chênh lệch', 'Đánh giá', ''].map((x, i) => `<th class="nosort ${i && i < 8 ? 'num' : ''}">${x}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map(r => { const m = x => `<br><small class="muted">${x}</small>`; return `<tr data-v="${r.v.id}" class="${r.v.id === st.v ? 'sel' : ''}"><td class="code">${esc(r.v.plate)}</td><td class="num">${n1(r.open)}${r.carried ? m('từ tháng trước') : ''}</td><td class="num">${n1(r.fillL)}${m(U.money(r.fillM) + ' đ')}</td><td class="num">${n1(r.est)}${m(U.money(r.estM) + ' đ')}</td><td class="num">${n1(r.left)}</td><td class="num">${r.close == null ? '—' : n1(r.close)}</td><td class="num">${r.used == null ? '—' : n1(r.used)}</td><td class="num">${r.diff == null ? '—' : `<b>${sg(r.diff, n1)}</b>${m((r.diffM > 0 ? '+' : '') + U.money(r.diffM) + ' đ')}`}</td><td>${flag(r)}</td><td style="white-space:nowrap;max-width:none"><button class="btn sm" data-k="${r.v.id}">Đầu / cuối kỳ</button> <button class="btn sm" data-f="${r.v.id}">+ Đổ dầu</button></td></tr>`; }).join('') || '<tr><td colspan="10"><div class="empty">Chưa có xe</div></td></tr>'}</tbody></table></div>
+        ${sel ? `<div class="grid2" style="margin-top:16px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div class="card" style="overflow:auto"><div class="card-h"><h3>${esc(sel.v.plate)}: đơn đã chạy xong</h3></div><table class="grid"><thead><tr><th class="nosort">Ngày</th><th class="nosort">Đơn hàng</th><th class="num nosort">Km</th><th class="num nosort">Lít tính</th><th class="num nosort">Tiền dầu</th><th></th></tr></thead><tbody>${sel.orders.map(o => `<tr><td>${U.date(o.drop_date || o.pickup_date)}</td><td class="code"><a href="#/m/order?id=${o.id}">${esc(Store.orderName(o))}</a></td><td class="num">${(Store.tripOf(o.id) || {}).km_actual || '—'}</td><td class="num">${U.num(o.fuel_l) ? n1(o.fuel_l) : chip('Chưa tính', 'warn')}</td><td class="num">${U.money(o.fuel_cost)}</td><td><button class="btn sm" data-o="${o.id}">${U.num(o.fuel_l) ? 'Sửa' : 'Tính dầu'}</button></td></tr>`).join('') || '<tr><td colspan="6"><div class="empty">Chưa có đơn hoàn thành</div></td></tr>'}</tbody></table></div>
+          <div class="card" style="overflow:auto"><div class="card-h"><h3>${esc(sel.v.plate)}: các lần đổ dầu</h3></div><table class="grid"><thead><tr><th class="nosort">Ngày</th><th class="nosort">Người đổ</th><th class="num nosort">Lít</th><th class="num nosort">Đơn giá</th><th class="num nosort">Tiền</th><th class="nosort">Nguồn</th></tr></thead><tbody>${sel.fills.map(x => `<tr><td><a href="#/m/route_fuel?id=${x.id}">${U.date(x.date)}</a></td><td>${esc(Store.label('driver', x.driver_id))}</td><td class="num">${n1(U.num(x.liters))}</td><td class="num">${U.money(x.price)}</td><td class="num">${U.money(x.total)}</td><td>${esc(x.source)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty">Chưa đổ dầu</div></td></tr>'}</tbody></table></div></div>` : '<div class="hint" style="margin-top:10px">Bấm vào một xe để xem từng đơn và từng lần đổ dầu.</div>'}`;
+      $('#ftm', el).onchange = e => { if (e.target.value) { st.ym = e.target.value; redraw(); } };
+      $('#px', el).onclick = () => { // file Excel tách riêng cột lít và cột tiền
+        const t = document.createElement('table'), N = x => x == null ? '' : x, H = ['Biển số', 'Đầu kỳ (lít)', 'Đổ thêm (lít)', 'Tiền đổ thêm', 'Dầu tính theo đơn (lít)', 'Tiền dầu tính', 'Phải còn (lít)', 'Còn thực tế (lít)', 'Thực dùng (lít)', 'Chênh lệch (lít)', 'Chênh lệch (đ)'];
+        t.innerHTML = `<thead><tr>${H.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${[esc(r.v.plate), n1(r.open), n1(r.fillL), U.money(r.fillM), n1(r.est), U.money(r.estM), n1(r.left), r.close == null ? '' : n1(r.close), r.used == null ? '' : n1(r.used), r.diff == null ? '' : n1(r.diff), r.diffM == null ? '' : U.money(r.diffM)].map((x, i) => `<td class="${i ? 'num' : ''}">${N(x)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+        exportTable(t, 'theo_doi_dau_' + st.ym);
+      };
+      $$('[data-v]', el).forEach(t => t.onclick = e => { if (e.target.closest('button')) return; st.v = st.v === t.dataset.v ? '' : t.dataset.v; redraw(); });
+      $$('[data-o]', el).forEach(b => b.onclick = () => ROW_ACTIONS.setFuel.run(Store.get('order', b.dataset.o), redraw));
+      $$('[data-f]', el).forEach(b => b.onclick = () => { const v = Store.get('vehicle', b.dataset.f), d = st.ym === U.today().slice(0, 7) ? U.today() : st.ym + '-01'; openForm(M.route_fuel, { vehicle_id: v.id, driver_id: v.driver_id || '', date: d, price: Store.fuelPrice(v.id, d) || '', fuel_type: 'Dầu Diesel 0,05S-II', pay_type: 'Công ty thanh toán', pay_status: 'Đã thanh toán', source: 'Web' }, redraw); });
+      $$('[data-k]', el).forEach(b => b.onclick = () => {
+        const v = Store.get('vehicle', b.dataset.k), r = Store.fuelBook(v.id, st.ym), rec = r.rec || {};
+        overlay(`<form class="modal sm" id="fk" novalidate><div class="m-h"><h3>Dầu đầu / cuối kỳ · ${esc(v.plate)} · ${st.ym.slice(5)}/${st.ym.slice(0, 4)}</h3><button type="button" class="btn ghost icon" data-close>${ic('x')}</button></div><div class="m-b">
+          <div class="field" style="margin-bottom:10px"><label>Dầu đầu kỳ (lít có sẵn trong bình đầu tháng)</label><input name="open_l" type="number" step="0.1" min="0" value="${rec.open_l ?? (r.carried ? r.open : '')}"></div>
+          <div class="field" style="margin-bottom:10px"><label>Giá dầu đầu kỳ (đ/lít)</label><input name="open_price" inputmode="numeric" value="${U.money(U.num(rec.open_price) || r.openPrice || '') || ''}"></div>
+          <div class="field" style="margin-bottom:10px"><label>Dầu còn thực tế cuối kỳ (lít)</label><input name="close_l" type="number" step="0.1" min="0" value="${rec.close_l ?? ''}"><div class="hint">Đo cuối tháng rồi điền. Để trống khi chưa đo. Số này tự thành dầu đầu kỳ của tháng sau.</div></div>
+          <div class="field"><label>Ghi chú</label><input name="note" value="${esc(rec.note || '')}"></div><div class="err" id="fkE"></div></div>
+          <div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">${ic('check')} Lưu</button></div></form>`, (layer, close) => {
+          const f = $('#fk', layer).elements; f.open_price.oninput = () => { f.open_price.value = f.open_price.value === '' ? '' : U.money(U.num(f.open_price.value)); };
+          $('#fk', layer).onsubmit = e => {
+            e.preventDefault(); const N = x => x === '' ? '' : Number(x), p = { open_l: N(f.open_l.value), open_price: U.num(f.open_price.value) || '', close_l: N(f.close_l.value), note: f.note.value.trim() };
+            if (p.close_l !== '' && p.close_l > U.num(p.open_l) + r.fillL) { $('#fkE', layer).textContent = `Dầu còn cuối kỳ không thể lớn hơn đầu kỳ + đổ thêm (${n1(U.num(p.open_l) + r.fillL)} lít)`; return; }
+            if (r.rec) Store.update('fuel_stock', r.rec.id, p); else Store.insert('fuel_stock', Object.assign({ vehicle_id: v.id, month: st.ym }, p)); close(); toast('Đã lưu'); redraw();
+          };
+        });
+      });
+    },
     rptFuel(el) {
       rangePage(el, '_rf', 'Dầu: định mức và thực tế', 'Định mức = km thực tế các chuyến hoàn thành × định mức của xe (hoặc Định mức dầu theo chủng loại; chuyến rỗng dùng mức không hàng). Thực tế = số lít đổ trong khoảng ngày. Vượt quá 5% được cảnh báo.', st => {
         const rows = Store.all('vehicle').map(v => {
@@ -1797,7 +1886,7 @@
       $('#uf', layer).onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); close(); act(() => C.users.create(f.get('e'), f.get('p'), f.get('n'), f.get('r')), 'Đã tạo tài khoản ' + f.get('e')); };
     });
   };
-  PAGES.rpt_vehicle = PAGES.rptVehicle; PAGES.rpt_month = PAGES.rptMonth; PAGES.rpt_cat = PAGES.rptCat; PAGES.rpt_expiry = PAGES.rptExpiry; PAGES.rpt_trip = PAGES.rptTrip; PAGES.rpt_fuel = PAGES.rptFuel; PAGES.rpt_debt = PAGES.rptDebt; PAGES.rpt_settle = PAGES.rptSettle; PAGES.import_month = PAGES.importMonth; PAGES.quick_orders = PAGES.quickOrders;
+  PAGES.rpt_vehicle = PAGES.rptVehicle; PAGES.rpt_month = PAGES.rptMonth; PAGES.rpt_cat = PAGES.rptCat; PAGES.rpt_expiry = PAGES.rptExpiry; PAGES.rpt_trip = PAGES.rptTrip; PAGES.rpt_fuel = PAGES.rptFuel; PAGES.rpt_debt = PAGES.rptDebt; PAGES.rpt_settle = PAGES.rptSettle; PAGES.import_month = PAGES.importMonth; PAGES.quick_orders = PAGES.quickOrders; PAGES.fuel_track = PAGES.fuelTrack;
 
   // Tab khác (VD: App tài xế) vừa ghi dữ liệu -> vẽ lại nếu người dùng không đang thao tác
   Store.onChange = () => {

@@ -702,6 +702,26 @@
     rts.filter(r => !hasWage(r)).forEach(r => { const w = norm ? norm(r) : 0; if (w == null) noNorm++; else wage += w; });
     return { wage, noNorm, trips: rts.length + paid.filter(o => !rts.some(r => (r.order_ids || []).includes(o.id))).length };
   };
+  /* ---- Theo dõi dầu ---- */
+  Store.fuelNorm = function (v, empty) { const q = Store.all('fuel_quota').find(x => x.vehicle_group === (v || {}).group_id) || {}, l = U.num((v || {}).fuel_norm) || U.num(q.loaded); return empty ? U.num(q.empty) || l : l; };
+  // Giá dầu gần nhất xe đã đổ tới ngày đó, không có thì giá tham chiếu trong Thiết lập
+  Store.fuelPrice = function (vehicleId, date) {
+    const f = Store.all('route_fuel').filter(r => r.vehicle_id === vehicleId && U.num(r.price) && (!date || String(r.date) <= date)).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    return f ? U.num(f.price) : U.num(Store.settings().fuel_price);
+  };
+  // Sổ dầu 1 xe trong 1 tháng. used / diff chỉ có khi đã đo dầu cuối kỳ (close); dấu + = xe dùng nhiều hơn tính
+  Store.fuelBook = function (vehicleId, ym) {
+    const of = m => Store.all('fuel_stock').find(x => x.vehicle_id === vehicleId && x.month === m), has = x => x !== '' && x != null;
+    const rec = of(ym), prev = of(U.addMonths(ym, -1)), carried = !(rec && has(rec.open_l)) && !!prev && has(prev.close_l);
+    const inM = d => String(d || '').slice(0, 7) === ym, r1 = x => Math.round(x * 100) / 100;
+    const fills = Store.all('route_fuel').filter(r => r.vehicle_id === vehicleId && inM(r.date) && !/xăng|ure/i.test(r.fuel_type || '')).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const orders = Store.all('order').filter(o => o.vehicle_id === vehicleId && o.status === 'Hoàn thành' && inM(o.drop_date || o.pickup_date)).sort((a, b) => String(a.drop_date || a.pickup_date).localeCompare(String(b.drop_date || b.pickup_date)));
+    const open = rec && has(rec.open_l) ? U.num(rec.open_l) : carried ? U.num(prev.close_l) : 0, openPrice = U.num(rec && rec.open_price) || Store.fuelPrice(vehicleId, ym + '-01');
+    const fillL = r1(fills.reduce((s, r) => s + U.num(r.liters), 0)), fillM = fills.reduce((s, r) => s + U.num(r.total), 0), est = r1(orders.reduce((s, o) => s + U.num(o.fuel_l), 0)), estM = orders.reduce((s, o) => s + U.num(o.fuel_cost), 0);
+    const close = rec && has(rec.close_l) ? U.num(rec.close_l) : null, avg = open + fillL ? (open * (openPrice || (fillL ? fillM / fillL : 0)) + fillM) / (open + fillL) : 0;
+    const used = close == null ? null : r1(open + fillL - close), noFuel = orders.filter(o => !U.num(o.fuel_l)).length;
+    return { rec, open, openPrice, carried, fills, fillL, fillM, orders, est, estM, noFuel, left: r1(open + fillL - est), close, used, diff: used == null ? null : r1(used - est), diffM: used == null ? null : Math.round(used * avg - estM) };
+  };
   Store.DEL_WAIT = 'Chờ duyệt xoá';
   // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
   Store.CHI_HO = 'Chi hộ khách';
