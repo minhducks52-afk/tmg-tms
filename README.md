@@ -34,7 +34,8 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - Chuyến: bắt đầu (nhập km), hoàn thành (km cuối, chụp POD) → tự cập nhật đơn hàng và trạng thái xe
 - **Đề nghị chi phí** có chụp ảnh hoá đơn → chờ duyệt trên web
 - **Ứng lương** (chọn ngay trong Đề nghị chi phí): duyệt 2 cấp → chi → tự trừ vào bảng lương, không tính vào chi phí xe
-- **Đơn mới**: văn phòng bấm *Đơn hàng → Tạo nhanh cho tài xế*; tài xế tiếp nhận trên App (tự tạo chuyến), nhập số container và chi phí ngay trên đơn đó (cần máy chủ phiên bản 5)
+- **Lương**: đơn hàng có ô *Lương chuyến của tài xế*; App hiện lương chuyến, lương cố định và tạm tính tháng của **chính tài xế đó** (máy chủ chỉ gửi cho đúng người, cần phiên bản 6)
+- **Đơn mới**: văn phòng bấm *Vận hành → Đơn hàng & chuyến xe → Tạo đơn nhanh*; tài xế tiếp nhận trên App (tự tạo chuyến), nhập số container và chi phí ngay trên đơn đó (cần máy chủ phiên bản 5)
 - **Xoá đề nghị**: văn phòng chưa duyệt thì tài xế tự xoá; đã duyệt thì gửi yêu cầu, văn phòng đồng ý mới xoá. Đều ghi trong *Quản trị → Nhật ký* (cần máy chủ phiên bản 4)
 - Đổ nhiên liệu, **báo tiền đã thu của khách**, báo sự cố, xem/xác nhận bảng lương (do Kế toán / Quản trị viên nhập và gửi), đổi PIN
 - **Thông báo** khi văn phòng duyệt / từ chối / xác nhận
@@ -57,10 +58,10 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - **Tổng quan**: chọn tháng bất kỳ; thêm số chi hộ, cước / chi hộ khách còn nợ và biểu đồ.
 
 ## Nhập đơn container và xuất bảng kê gửi khách
-1. **Nhập đơn**: *Đơn hàng → Nhập nhanh container*. Chọn khách, VAT, xe / ngày / cảng / cước mặc định, rồi gõ hoặc **dán từ Excel** (Ctrl + V vào ô đầu tiên), mỗi dòng một container. Thứ tự cột: Số cont · Booking · Số xe · Ngày · Cont (20/40) · Xuất/Nhập/Rỗng · Cảng nâng · Đóng/rút hàng · Cảng hạ · Cước (chưa VAT) · Neo cont · Lưu bãi · Phí nâng · Số HĐ nâng · Phí hạ · Số HĐ hạ · Ghi chú. Dòng lỗi tô đỏ, dòng trùng (cùng cont, cùng ngày) tô vàng và bỏ qua.
-   Hoặc nhập từng đơn ở *Đơn hàng → Thêm mới* (form chia nhóm: Đơn hàng, Tuyến đường, Cước, Chi hộ).
+1. **Nhập đơn**: *Vận hành → Nhập nhanh container*. Chọn khách, VAT, xe / ngày / cảng / cước mặc định, rồi gõ hoặc **dán từ Excel** (Ctrl + V vào ô đầu tiên), mỗi dòng một container. Thứ tự cột: Số cont · Booking · Số xe · Ngày · Cont (20/40) · Xuất/Nhập/Rỗng · Cảng nâng · Đóng/rút hàng · Cảng hạ · Cước (chưa VAT) · Neo cont · Lưu bãi · Phí nâng · Số HĐ nâng · Phí hạ · Số HĐ hạ · Ghi chú. Dòng lỗi tô đỏ, dòng trùng (cùng cont, cùng ngày) tô vàng và bỏ qua.
+   Hoặc nhập từng đơn ở *Vận hành → Đơn hàng & chuyến xe → Thêm mới* (form chia nhóm: Đơn hàng, Tuyến đường, Cước, Chi hộ).
 2. **Tự động**: đơn *Hoàn thành* có cước → **Doanh thu cước** (cước + neo cont + lưu bãi + phụ phí, gồm VAT). Phí nâng / hạ / cược → mục **Chi hộ** (kèm số HĐ của cảng). Sửa đơn thì doanh thu và chi hộ tự cập nhật.
-3. **Bảng kê**: *Đơn hàng → Bảng kê → Tạo bảng kê gửi khách*: chọn khách + tháng (có thể lọc theo booking). Đơn đã nằm trong bảng kê khác tự bỏ qua.
+3. **Bảng kê**: *Doanh thu & Chi phí → Bảng kê → Tạo bảng kê gửi khách*: chọn khách + tháng (có thể lọc theo booking). Đơn đã nằm trong bảng kê khác tự bỏ qua.
 4. **Xuất Excel**: bấm biểu tượng tải ở dòng bảng kê → file .xlsx 2 sheet **bảng kê** (cước, VAT, tổng tiền XHĐ) và **chi hộ** (phí nâng/hạ, số HĐ) theo mẫu TMG, có logo, công thức, vùng in A4 ngang; cột "Diễn giải xuất hóa đơn" nằm ngoài vùng in để copy khi xuất hóa đơn điện tử.
 5. Nhập **Số hóa đơn** vào bảng kê → các doanh thu / chi hộ của bảng kê mang số đó → theo dõi tại *Công nợ & thanh toán*.
 

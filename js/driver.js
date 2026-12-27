@@ -157,9 +157,12 @@
   const myRoutes = () => Store.all('route').filter(r => r.vehicle_id === S.vehicle_id);
   // Tuyến 3 điểm: lấy rỗng → kho đóng → hạ (xuất) hoặc lấy hàng → rút hàng → trả rỗng (nhập)
   const pointLine = pts => `<div style="margin:10px 0 4px">${pts.map(([l, v], i) => `<div style="display:flex;gap:10px"><div style="display:flex;flex-direction:column;align-items:center"><span style="flex:none;width:22px;height:22px;border-radius:50%;background:${i === pts.length - 1 ? 'var(--ok)' : 'var(--brand)'};color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center">${i + 1}</span>${i < pts.length - 1 ? '<span style="flex:1;width:2px;min-height:10px;background:var(--line)"></span>' : ''}</div><div style="padding-bottom:10px"><div class="m" style="margin:0">${esc(l)}</div><b>${esc(v || '—')}</b></div></div>`).join('')}</div>`;
+  // Lương chuyến của CHÍNH tài xế này. Máy chủ gửi riêng (wage_lite) và chỉ gửi cho đúng người
+  const myWages = () => CLOUD ? Store.all('wage_lite').filter(w => w.driver_id === S.driver_id) : Store.all('order').filter(o => o.driver_id === S.driver_id && U.num(o.trip_wage) > 0).map(o => ({ order_id: o.id, driver_id: o.driver_id, amount: o.trip_wage, status: o.status, date: o.drop_date || o.pickup_date }));
+  const wageOf = id => { const w = myWages().find(x => x.order_id === id); return w ? U.num(w.amount) : 0; };
   function orderInfo(o, pts = true) {
     const spent = myCosts().filter(c => c.order_id === o.id && c.status !== 'Từ chối'), line = (l, v) => v ? `<div class="kv"><span>${l}</span><b style="text-align:right">${esc(v)}</b></div>` : '';
-    return `<div style="margin-top:8px"><b>${esc(Store.orderName(o))}</b>${line('Khách hàng', Store.label('customer', o.customer_id))}${line('Số container', o.order_no)}${line('Loại cont', o.cont_size)}${pts ? pointLine(Store.pointsOf(o.move_type, o.pickup_location, o.stuff_place, o.drop_location)) : ''}${line('Dặn dò', o.driver_note)}${spent.length ? line('Chi phí đã nhập', `${U.money(spent.reduce((s, c) => s + U.num(c.amount), 0))} đ (${spent.length} khoản)`) : ''}</div>`;
+    return `<div style="margin-top:8px"><b>${esc(Store.orderName(o))}</b>${line('Khách hàng', Store.label('customer', o.customer_id))}${line('Số container', o.order_no)}${line('Loại cont', o.cont_size)}${pts ? pointLine(Store.pointsOf(o.move_type, o.pickup_location, o.stuff_place, o.drop_location)) : ''}${line('Dặn dò', o.driver_note)}${wageOf(o.id) ? line('Lương chuyến của bạn', U.money(wageOf(o.id)) + ' đ') : ''}${spent.length ? line('Chi phí đã nhập', `${U.money(spent.reduce((s, c) => s + U.num(c.amount), 0))} đ (${spent.length} khoản)`) : ''}</div>`;
   }
   const newOrderCards = () => { const l = newOrders(); return l.length ? `<div class="sec"><h2>Đơn mới chờ tiếp nhận (${l.length})</h2></div>` + l.map(o => `<div class="card new"><div class="t"><small>${esc(o.code)} · ${U.date(o.pickup_date)}</small>${chip('Đơn mới')}</div>${orderInfo(o)}<div class="acts"><button class="btn sm ok" data-acc="${o.id}">Tiếp nhận đơn</button></div></div>`).join('') : ''; };
   // Tiếp nhận = tạo chuyến cho đơn đó; máy chủ tự đổi trạng thái đơn
@@ -169,7 +172,7 @@
     if (!o || o._deleted || o.vehicle_id !== S.vehicle_id || o.status !== 'Chờ tài xế xác nhận') { toast('Đơn này đã thay đổi hoặc giao cho xe khác'); return render(); }
     if (!newOrders().some(x => x.id === id)) return render();
     const r = ins('route', { code: Store.nextCode('route', 'CX'), type: o.move_type === 'Rỗng' ? 'Chuyến rỗng' : 'Chuyến có hàng', status: 'Chưa bắt đầu', approve: 'Chưa phê duyệt', vehicle_id: S.vehicle_id, driver_id: S.driver_id, order_ids: [id], from_location: o.pickup_location || '', to_location: o.drop_location || '', stuff_place: o.stuff_place || '', move_type: o.move_type || '', pickup_date: o.pickup_date || U.today(), cont_no: '' });
-    setOrders(r, { status: 'Chờ nhận hàng', accepted_by: me().name, accepted_at: U.now() });
+    setOrders(r, { status: 'Chờ nhận hàng', driver_id: o.driver_id || S.driver_id, accepted_by: me().name, accepted_at: U.now() });
     toast('Đã tiếp nhận ' + Store.orderName(o)); tab = 'trips'; sub = 'active'; render();
   }
   // Số container thường chỉ biết sau khi lấy rỗng: tài xế nhập / sửa số do chính mình báo
@@ -224,7 +227,16 @@
       return `<div class="card"><div class="t"><div><b>${esc(a.pv.code)}</b>${a.pv.purpose ? ' · ' + esc(a.pv.purpose) : ''}<div class="m">${U.date(a.pv.date)} · Ứng ${U.money(a.pv.amount)} đ · Đã dùng ${U.money(a.used)} đ</div></div><div style="text-align:right"><div class="amt" style="color:${a.remain < 0 ? 'var(--bad)' : 'var(--ok)'}">${a.remain < 0 ? 'Vượt ' + U.money(-a.remain) : 'Còn ' + U.money(a.remain)}</div></div></div>
         <div style="height:6px;border-radius:3px;background:var(--line,#e5e7eb);margin-top:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${a.remain < 0 ? 'var(--bad)' : 'var(--brand,#e8202e)'}"></div></div></div>`;
     }).join('');
-  }  const VIEWS = {
+  }
+  // Lương tạm tính tháng này: hiện tới khi văn phòng gửi bảng lương chính thức của tháng
+  function wageCard(d) {
+    const ym = U.today().slice(0, 7); if (mySalary().some(s => s.month === ym)) return '';
+    const ws = myWages().filter(w => w.status === 'Hoàn thành' && String(w.date || '').slice(0, 7) === ym), trip = ws.reduce((s, w) => s + U.num(w.amount), 0), base = U.num(d.base_salary), adv = Store.openSalaryAdvances(d.id, ym).reduce((s, r) => s + U.num(r.amount), 0);
+    if (!base && !trip && !adv) return '';
+    const row = (l, v) => `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
+    return `<div class="sec"><h2>Lương tháng ${ym.slice(5)} (tạm tính)</h2></div><div class="card">${row('Lương cố định', U.money(base) + ' đ')}${row(`Lương chuyến (${ws.length} chuyến xong)`, U.money(trip) + ' đ')}${adv ? row('Đã ứng', '-' + U.money(adv) + ' đ') : ''}${row('Tạm tính', U.money(base + trip - adv) + ' đ')}<div class="m">Số chính thức theo bảng lương văn phòng gửi.</div></div>`;
+  }
+  const VIEWS = {
     home(el) {
       const act = myRoutes().filter(r => r.status === 'Đang chạy' || r.status === 'Chưa bắt đầu').sort((a, b) => (a.status === 'Đang chạy' ? -1 : 1));
       const pend = myCosts().filter(r => r.status === 'Chờ duyệt' || r.status === 'Kế toán đã duyệt');
@@ -273,6 +285,7 @@
         <div class="card"><div class="t"><span>Tiền tạm ứng còn lại (phiếu chi)</span><b class="amt">${U.money(Store.openAdvances(d.id).reduce((s, a) => s + a.remain, 0))} đ</b></div></div>
         <div class="card"><div class="t"><span>Tạm ứng chuyến chưa quyết toán</span><b class="amt">${U.money(unset)} đ</b></div></div>
         <div class="sec"><h2>Xe ${esc(v.plate)}</h2></div><div class="card">${row('Chủng loại', esc(Store.label('vehicle_group', v.group_id)))}${row('Số km', U.money(v.odometer))}${row('Hạn đăng kiểm', U.date(v.inspection_exp))}${row('Hạn bảo hiểm', U.date(v.insurance_exp))}${row('Định mức dầu', v.fuel_norm ? v.fuel_norm + ' L/100km' : '')}</div>
+        ${wageCard(d)}
         <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${[['Lương cơ bản', s.base], ['Lương chuyến', s.trip_salary], ['Phụ cấp', s.allowance], ['Khấu trừ / tạm ứng', U.num(s.deduct) ? -U.num(s.deduct) : 0], ['Ứng lương qua App', U.num(s.app_advance) ? -U.num(s.app_advance) : 0]].filter(x => U.num(x[1])).map(([l, n]) => row(l, U.money(n))).join('')}${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
         <div class="sec"><h2>Giao diện</h2></div><div class="tabs" id="thm">${[['auto', 'Theo điện thoại'], ['light', 'Sáng'], ['dark', 'Tối']].map(([k, l]) => `<button data-th="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         <div style="margin:16px 14px"><button class="btn ghost" id="pin">Đổi mã PIN</button></div>`;

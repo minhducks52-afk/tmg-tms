@@ -59,7 +59,11 @@ create or replace function public.tmg_driver_can_read(p_col text, p_id text, p_d
     when p_col = 'activity_log' then (p_data->>'user') = public.tmg_driver_name()
     when p_col = 'vehicle' then p_id = any(public.tmg_my_vehicles())
     when p_col = 'driver' then p_id = public.tmg_driver()
-    when p_col in ('route', 'order_lite', 'cost_request', 'route_fuel', 'incident', 'op_cost', 'repair_ticket') then (p_data->>'vehicle_id') = any(public.tmg_my_vehicles())
+    -- lương / ứng lương: chỉ đúng tài xế đó đọc được, kể cả khi hai người chạy chung một xe
+    when p_col = 'wage_lite' then (p_data->>'driver_id') = public.tmg_driver()
+    when p_col = 'cost_request' and (p_data->>'pay_method') = 'Ứng lương (trừ vào lương)' then (p_data->>'driver_id') = public.tmg_driver()
+    -- không gồm op_cost (chi phí vận hành: có lương tài xế, khấu hao, lãi vay của công ty)
+    when p_col in ('route', 'order_lite', 'cost_request', 'route_fuel', 'incident', 'repair_ticket') then (p_data->>'vehicle_id') = any(public.tmg_my_vehicles())
     when p_col = 'salary' then (p_data->>'driver_id') = public.tmg_driver() and (p_data->>'status') in ('Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt')
     -- phiếu chi tạm ứng văn phòng lập cho chính tài xế (để báo trên App và trừ dần)
     when p_col = 'payment_voucher' then (p_data->>'driver_id') = public.tmg_driver()
@@ -92,7 +96,7 @@ drop policy if exists tmg_ins on public.tmg_records;
 drop policy if exists tmg_upd on public.tmg_records;
 drop policy if exists tmg_del on public.tmg_records;
 create policy tmg_sel on public.tmg_records for select to authenticated using (
-  ((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and col <> 'order_lite')
+  ((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and col not in ('order_lite', 'wage_lite'))
   or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_read(col, id, data)));
 create policy tmg_ins on public.tmg_records for insert to authenticated with check (
   (select public.tmg_role()) in ('admin', 'accountant', 'dispatcher')
@@ -115,12 +119,16 @@ declare
 begin
   new.updated_at := now();
   -- bản rút gọn đơn hàng: chỉ máy chủ tự ghi (xem tmg_order_lite)
-  if new.col = 'order_lite' then
+  if new.col in ('order_lite', 'wage_lite') then
     if pg_trigger_depth() > 1 or current_setting('tmg.setup', true) = '1' then return new; end if;
     raise exception 'Không được ghi trực tiếp mục này';
   end if;
   if r is null then raise exception 'Tài khoản chưa được cấp quyền'; end if;
   if new.col in ('salary', 'advance_salary') and r = 'dispatcher' then raise exception 'Chỉ Kế toán / Quản trị viên được nhập lương'; end if;
+  -- Điều vận không được nhập / sửa lương chuyến trên đơn hàng: giữ nguyên số đang có
+  if new.col = 'order' and r = 'dispatcher' then
+    new.data := (new.data - 'trip_wage') || coalesce((select jsonb_build_object('trip_wage', t.data->'trip_wage') from public.tmg_records t where t.col = 'order' and t.id = new.id and t.data ? 'trip_wage'), '{}'::jsonb);
+  end if;
   -- Ứng dụng ghi kiểu upsert nên bước INSERT cũng chạy với bản ghi ĐÃ CÓ => phải tự tìm bản cũ để so sánh
   if tg_op = 'UPDATE' then od := old.data;
   else select data into od from public.tmg_records where col = new.col and id = new.id; end if;
@@ -132,7 +140,7 @@ begin
     else
       keys := case new.col
         when 'route' then array['status', 'km_start', 'actual_start', 'km_end', 'km_actual', 'actual_end', 'drop_date', 'note', 'cont_no', 'updated_at', 'updated_by']
-        when 'order' then array['status', 'drop_date', 'order_no', 'accepted_by', 'accepted_at', 'updated_at', 'updated_by']
+        when 'order' then array['status', 'drop_date', 'order_no', 'driver_id', 'accepted_by', 'accepted_at', 'updated_at', 'updated_by']
         when 'vehicle' then array['state', 'odometer', 'updated_at', 'updated_by']
         -- đề nghị chi phí của chính mình: chưa duyệt thì được xoá (vào thùng rác), đã duyệt thì chỉ được gửi yêu cầu xoá
         when 'cost_request' then case when (od->>'driver_id') is distinct from public.tmg_driver() then '{}'::text[]
@@ -188,19 +196,32 @@ create or replace function public.tmg_order_brief(d jsonb) returns jsonb languag
     'name', 'pickup_location', 'drop_location', 'stuff_place', 'cont_size', 'move_type', 'driver_note')
 $$;
 create or replace function public.tmg_after_write() returns trigger language plpgsql security definer set search_path = public as $$
+declare wid text;  -- mã bản ghi lương chuyến
 begin
   if tg_op = 'DELETE' then
-    if old.col = 'order' then delete from public.tmg_records where col = 'order_lite' and id = old.id; end if;
+    if old.col = 'order' then delete from public.tmg_records where (col = 'order_lite' and id = old.id) or (col = 'wage_lite' and data->>'order_id' = old.id); end if;
     return null;
   end if;
   if new.col = 'order' then
     insert into public.tmg_records (col, id, data) values ('order_lite', new.id, public.tmg_order_brief(new.data))
       on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
   end if;
+  -- Lương chuyến: tách riêng cho đúng tài xế của đơn (không nằm trong order_lite vì người chạy cùng xe đọc được)
+  if new.col = 'order' then
+    wid := case when not (new.data ? '_deleted') and coalesce(new.data->>'driver_id', '') <> '' and coalesce(new.data->>'trip_wage', '') ~ '^[0-9]+(\.[0-9]+)?$' and (new.data->>'trip_wage')::numeric > 0
+      then new.id || ':' || (new.data->>'driver_id') end;
+    update public.tmg_records w set data = w.data || jsonb_build_object('_deleted', to_char(now(), 'YYYY-MM-DD"T"HH24:MI:SS'))
+      where w.col = 'wage_lite' and w.data->>'order_id' = new.id and w.id is distinct from wid and not (w.data ? '_deleted');
+    if wid is not null then
+      insert into public.tmg_records (col, id, data) values ('wage_lite', wid, jsonb_build_object('order_id', new.id, 'driver_id', new.data->>'driver_id', 'amount', (new.data->>'trip_wage')::numeric,
+          'status', new.data->>'status', 'date', coalesce(nullif(new.data->>'drop_date', ''), new.data->>'pickup_date')))
+        on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
+    end if;
+  end if;
   if new.col = 'route' and public.tmg_role() = 'driver' and jsonb_typeof(new.data->'order_ids') = 'array' then
     -- Tài xế tiếp nhận đơn (tạo chuyến cho đơn văn phòng vừa giao)
     if tg_op = 'INSERT' then
-      update public.tmg_records o set data = o.data || jsonb_build_object('status', case new.data->>'status' when 'Đang chạy' then 'Đang vận chuyển' when 'Hoàn thành' then 'Hoàn thành' else 'Chờ nhận hàng' end, 'accepted_by', public.tmg_driver_name(),
+      update public.tmg_records o set data = o.data || jsonb_build_object('status', case new.data->>'status' when 'Đang chạy' then 'Đang vận chuyển' when 'Hoàn thành' then 'Hoàn thành' else 'Chờ nhận hàng' end, 'driver_id', coalesce(nullif(o.data->>'driver_id', ''), public.tmg_driver()), 'accepted_by', public.tmg_driver_name(),
           'accepted_at', left(coalesce(new.data->>'created_at', ''), 16), 'updated_at', coalesce(new.data->'created_at', '""'::jsonb), 'updated_by', coalesce(new.data->'created_by', '""'::jsonb))
         where o.col = 'order' and new.data->'order_ids' ? o.id and o.data->>'vehicle_id' = new.data->>'vehicle_id' and o.data->>'status' = 'Chờ tài xế xác nhận';
     end if;
@@ -250,7 +271,7 @@ revoke all on function public._tmg_new_auth_user(text, text) from public, anon, 
 
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 5,
+    'ok', true, 'version', 6,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email)
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()

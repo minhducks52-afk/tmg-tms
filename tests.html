@@ -623,6 +623,54 @@
       WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 
+    await t('Đơn hàng & chuyến xe gộp một chỗ: trạng thái, xe, quyết toán, xoá / khôi phục đi cùng nhau', async () => {
+      WA.confirm = () => true; login('admin'); const cu = SA.all('customer')[0], v1 = SA.get('vehicle', drv.vehicle_id), v2 = SA.all('vehicle').find(v => v.id !== v1.id && v.driver_id);
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/m/order'; await sleep(120); ok(q3('[data-nav="order"]') && !q3('[data-nav="route"]') && ![...d3.querySelectorAll('.nav-group > button')].some(b => b.title === 'Đơn hàng'), 'Menu chưa gộp');
+      const o = SA.insert('order', { code: 'DH-GC', name: 'Gộp', status: 'Chờ nhận hàng', customer_id: cu.id, vehicle_id: v1.id, driver_id: drv.id, pickup_date: U.today() });
+      // Tạo chuyến từ đơn, sửa tạm ứng ngay tại đó
+      await openRec('order', o.id); q3('[data-trip="make"]').click(); await sleep(60); const f = q3('#mf'); f.elements.advance.value = '700.000'; f.requestSubmit(); await sleep(80);
+      const T = () => SA.all('route').find(r => (r.order_ids || []).includes(o.id)); eq([T().status, T().advance, T().vehicle_id], ['Chưa bắt đầu', 700000, v1.id]);
+      const save = async p => { await openRec('order', o.id); d3.querySelector('.drawer [data-x="edit"]').click(); await sleep(40); const g = q3('#mf'); Object.entries(p).forEach(([k, x]) => { g.elements[k].value = x; }); g.requestSubmit(); await sleep(80); };
+      await save({ vehicle_id: v2.id, driver_id: v2.driver_id }); eq([T().vehicle_id, T().driver_id], [v2.id, v2.driver_id], 'Đổi xe trên đơn');
+      await save({ status: 'Hoàn thành' }); eq(T().status, 'Hoàn thành', 'Đơn xong thì chuyến xong');
+      await openRec('order', o.id); await clickAct('tripApprove'); await openRec('order', o.id); ok(/700\.000/.test(d3.querySelector('.drawer').innerText)); 
+      // Chạy xong mới nhập cước -> tự ghi doanh thu
+      const R0 = SA.finance({}).revenue, rev = () => SA.all('revenue').filter(x => x.order_id === o.id); eq([SA.freightState(SA.get('order', o.id)), rev().length], ['Chờ nhập cước', 0]);
+      await openRec('order', o.id); await clickAct('setFreight'); const c = q3('#fr'); c.requestSubmit(); await sleep(20); ok(q3('#frE').textContent, 'Cước trống'); c.elements.freight.value = '5.000.000'; c.elements.extra_fee.value = '500.000'; c.requestSubmit(); await sleep(80);
+      eq([rev().length, rev()[0].amount, rev()[0].total, rev()[0].customer_id, SA.freightState(SA.get('order', o.id)), SA.finance({}).revenue - R0], [1, 5500000, 5940000, cu.id, 'Đã ghi doanh thu', 5940000]);
+      // Xoá đơn thì chuyến theo vào thùng rác, khôi phục thì trở lại
+      await openRec('order', o.id); d3.querySelector('.drawer [data-x="del"]').click(); await sleep(80); ok(!T(), 'Chuyến còn sót');
+      WA.location.hash = '#/p/trash'; await sleep(100); q3('[data-r="order|' + o.id + '"]').click(); await sleep(80); ok(T(), 'Chuyến chưa khôi phục');
+      await openRec('order', o.id); await clickAct('tripSettle'); q3('#ok').click(); await sleep(80); eq([T().approve, T().settle, T().settle_amount], ['Đã phê duyệt', 'Đã quyết toán', 700000]);
+      // Chuyến tài xế tự tạo: lập đơn cho chuyến
+      const r = SA.insert('route', { code: 'CX-TU', status: 'Đang chạy', move_type: 'Nhập', vehicle_id: v1.id, driver_id: drv.id, order_ids: [], stuff_place: 'Kho Tự', cont_no: 'TSTU5554443', pickup_date: U.today() });
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(50); WA.location.hash = '#/m/order'; await sleep(120); ok(/Chuyến chưa có đơn/.test(d3.querySelector('.page-head').innerText), 'Nút chuyến chưa có đơn');
+      await openRec('route', r.id); await clickAct('makeOrder'); const m = q3('#mf'); m.elements.customer_id.value = cu.id; m.requestSubmit(); await sleep(100);
+      const o2 = SA.get('order', SA.get('route', r.id).order_ids[0]); eq([o2.order_no, o2.status, o2.stuff_place, o2.move_type, SA.get('route', r.id).status], ['TSTU5554443', 'Đang vận chuyển', 'Kho Tự', 'Nhập', 'Đang chạy']);
+      WA.TMG_BK.dropTrips(o2); SA.remove('order', o2.id); await sleep(200); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
+    await t('Lương chuyến trên đơn: tài xế chỉ thấy lương của mình, không thấy cước; tự cộng bảng lương, không tính đôi với định mức', async () => {
+      WA.confirm = () => true; WA.alert = () => { }; login('admin'); const cu = SA.all('customer')[0], other = SA.all('driver').find(d => d.id !== drv.id), ym = '2032-03', td = U.today();
+      SA.all('salary').filter(s => s.driver_id === drv.id).forEach(s => SA.remove('salary', s.id)); SA.update('driver', drv.id, { base_salary: 9100000 }); SA.update('driver', other.id, { base_salary: 8765432 });
+      const mk = (code, x) => SA.insert('order', Object.assign({ code, name: code, status: 'Hoàn thành', customer_id: cu.id, vehicle_id: drv.vehicle_id, driver_id: drv.id, pickup_date: td, drop_date: td }, x));
+      const a = mk('LC-A', { status: 'Chờ tài xế xác nhận', freight: 7312468, trip_wage: 431000 }), b = mk('LC-B', { driver_id: other.id, status: 'Hoàn thành', trip_wage: 913572 }), c = mk('LC-C', { trip_wage: 520000, freight: 6543210 }); await sleep(250);
+      const view = async k => { WD.document.querySelector('.nav [data-t="' + k + '"]').click(); await sleep(60); return WD.document.body.innerText; };
+      let all = await view('home'); ok(/Lương chuyến của bạn\s+431\.000/.test(all), 'Đơn mới không hiện lương chuyến'); const me = await view('me'); all += me + await view('trips') + await view('money');
+      ok(/Lương cố định\s+9\.100\.000/.test(me) && /Lương chuyến \(1 chuyến xong\)\s+520\.000/.test(me), 'Lương tạm tính'); ['7.312.468', '6.543.210', '913.572', '8.765.432'].forEach(x => ok(!all.includes(x), 'Lộ số ' + x + ': …' + all.slice(Math.max(0, all.indexOf(x) - 60), all.indexOf(x) + 20)));
+      // Tính lương: đơn có ghi lương chuyến thì dùng số đó, chuyến của đơn đó không tính thêm định mức
+      const d1 = mk('LC-D', { trip_wage: 600000, pickup_date: ym + '-05', drop_date: ym + '-05' }), rt = WA.TMG_BK.makeTrip(d1); mk('LC-E', { trip_wage: 250000, pickup_date: ym + '-06', drop_date: ym + '-06' });
+      eq([SA.driverTrips(drv.id, ym, () => 999), SA.driverTrips(drv.id, ym, () => null)], [{ wage: 850000, noNorm: 0, trips: 2 }, { wage: 850000, noNorm: 0, trips: 2 }]);
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(50); WA.location.hash = '#/m/salary'; await sleep(120); q3('#ha_calcSalary').click(); await sleep(40); q3('#sf').elements.m.value = ym; q3('#sf').requestSubmit(); await sleep(150);
+      const s = SA.all('salary').find(x => x.driver_id === drv.id && x.month === ym); eq([s.base, s.trip_salary, s.trips], [9100000, 850000, 2]);
+      // Nhập lương chuyến cùng lúc nhập cước
+      await openRec('order', c.id); await clickAct('setFreight'); q3('#fr').elements.trip_wage.value = '530.000'; q3('#fr').requestSubmit(); await sleep(80); eq([SA.get('order', c.id).trip_wage, SA.all('revenue').filter(r => r.order_id === c.id).length], [530000, 1]);
+      // Điều vận không thấy ô lương
+      login('dieuvan'); await openRec('order', c.id); ok(!/Lương chuyến|Lương cố định/.test(d3.querySelector('.drawer').innerText), 'Điều vận thấy lương'); login('admin');
+      SA.all('salary').filter(x => x.month === ym).forEach(x => SA.remove('salary', x.id)); [a, b, c, d1].forEach(o => { WA.TMG_BK.dropTrips(o); SA.remove('order', o.id); }); SA.all('revenue').filter(r => r.order_id === c.id).forEach(r => SA.remove('revenue', r.id)); await sleep(150); await view('home');
+      ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
     await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {
       WA.confirm = () => true; login('admin'); const cu = SA.all('customer')[0], cost0 = SA.finance({}).cost;
       const mk = (code, x) => SA.insert('cost_request', Object.assign({ code, date: U.today(), vehicle_id: drv.vehicle_id, driver_id: drv.id, amount: 111000, pay_method: 'Tài xế ứng trước', description: code, status: 'Chờ duyệt', item: 'Sửa xe', charge: 'Chi phí xe' }, x), 'Kế toán');

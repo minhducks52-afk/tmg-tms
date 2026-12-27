@@ -226,6 +226,12 @@
         ['order', 'revenue'].forEach(c => { localStorage.removeItem(CP + c); delete mem.cols[c]; bump(c); });
         saveMeta(m => { m.noRevenue = 1; m.lastPull = ''; });
       }
+      // Từ phiên bản 6: không gửi chi phí vận hành và ứng lương của người khác về App -> xoá bản cũ trên điện thoại rồi lấy lại
+      if (IS_DRIVER_APP && (st.version || 0) >= 6 && !mem.meta.ownPayOnly) {
+        try { await Cloud.flush(); } catch (e) { /* chưa có mạng: vẫn còn trong hàng đợi */ }
+        ['op_cost', 'cost_request'].forEach(c => { localStorage.removeItem(CP + c); delete mem.cols[c]; bump(c); });
+        saveMeta(m => { m.ownPayOnly = 1; m.lastPull = ''; });
+      }
       const first = !mem.meta.lastPull;
       const p = Cloud.sync().then(() => Cloud.reserve(CODE_COLS(), true)).catch(e => { Cloud.error = e.message; Cloud.emit(); });
       if (first || !background) await p;
@@ -669,6 +675,30 @@
   Store.pointsOf = (move, a, b, c) => { const n = Store.pointNames(move); return [[n[0], Store.label('location', a)], [n[1] || 'Kho hàng', b || ''], [n[2], Store.label('location', c)]].filter((x, i) => i !== 1 || n[1] || x[1]); };
   // Tuyến của chuyến: chuyến 1 đơn thì lấy theo đơn (văn phòng sửa đơn là App đổi theo), điểm nào đơn chưa có thì lấy ở chuyến
   Store.routePoints = (r, orders) => { const o = orders && orders.length === 1 ? orders[0] : {}; return Store.pointsOf(o.move_type || r.move_type || (r.type === 'Chuyến rỗng' ? 'Rỗng' : ''), o.pickup_location || r.from_location, o.stuff_place || r.stuff_place, o.drop_location || r.to_location); };
+  // Chuyến xe của một đơn (mỗi đơn thường có đúng 1 chuyến) — dùng để xem chung một chỗ
+  let tripMemo = null;
+  Store.tripOf = function (orderId) {
+    const R = Store.all('route'); if (!tripMemo || tripMemo.R !== R) { const m = new Map(); R.forEach(r => { if (r.status !== 'Hủy') (r.order_ids || []).forEach(i => { if (!m.has(i)) m.set(i, r); }); }); tripMemo = { R, m }; }
+    return tripMemo.m.get(orderId);
+  };
+  // Đơn đi tới đâu về tiền cước: chạy xong mới nhập cước, nhập xong tự ghi doanh thu
+  let revMemo = null;
+  Store.freightState = function (o) {
+    const R = Store.all('revenue'); if (!revMemo || revMemo.R !== R) revMemo = { R, s: new Set(R.filter(r => r.status !== 'Từ chối').map(r => r.order_id)) };
+    if (o.status === 'Hủy') return ''; if (revMemo.s.has(o.id)) return 'Đã ghi doanh thu';
+    const has = U.num(o.freight) + U.num(o.anchor_fee) + U.num(o.storage_fee) + U.num(o.extra_fee) > 0;
+    return o.status === 'Hoàn thành' ? (has ? 'Chờ ghi doanh thu' : 'Chờ nhập cước') : has ? 'Đã có cước' : '';
+  };
+  /* ---- Lương theo chuyến ghi trên đơn hàng (trip_wage), trả cho tài xế của đơn ----
+     Đơn có ghi lương chuyến thì dùng số đó; chuyến không ghi thì tính theo định mức (norm). Trả về { wage, trips, noNorm } */
+  Store.driverTrips = function (driverId, ym, norm) {
+    const inM = x => String(x.drop_date || x.pickup_date || '').slice(0, 7) === ym, done = x => x.driver_id === driverId && x.status === 'Hoàn thành' && inM(x);
+    const paid = Store.all('order').filter(o => done(o) && U.num(o.trip_wage) > 0), rts = Store.all('route').filter(done);
+    const hasWage = r => (r.order_ids || []).some(i => { const o = Store.get('order', i); return o && !o._deleted && U.num(o.trip_wage) > 0; });
+    let wage = paid.reduce((s, o) => s + U.num(o.trip_wage), 0), noNorm = 0;
+    rts.filter(r => !hasWage(r)).forEach(r => { const w = norm ? norm(r) : 0; if (w == null) noNorm++; else wage += w; });
+    return { wage, noNorm, trips: rts.length + paid.filter(o => !rts.some(r => (r.order_ids || []).includes(o.id))).length };
+  };
   Store.DEL_WAIT = 'Chờ duyệt xoá';
   // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
   Store.CHI_HO = 'Chi hộ khách';

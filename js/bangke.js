@@ -238,7 +238,31 @@
     [['from_location', 'pickup_location'], ['stuff_place', 'stuff_place'], ['to_location', 'drop_location'], ['move_type', 'move_type']].forEach(([a, b]) => { if (o[b] && r[a] !== o[b]) p[a] = o[b]; });
     if (Object.keys(p).length) st.update('route', r.id, p, user);
   }
-  const syncRoutesOf = (o, user) => { if (o && !o._deleted) S().all('route').filter(r => (r.order_ids || []).includes(o.id)).forEach(r => syncRoute(r, user)); };
+  // Lưu đơn -> chuyến 1 đơn đi theo: trạng thái chỉ tiến (Đang vận chuyển / Hoàn thành / Hủy), đổi xe khi chuyến chưa chạy
+  function syncRoutesOf(o, user) {
+    if (!o || o._deleted) return; const st = S();
+    st.all('route').filter(r => (r.order_ids || []).includes(o.id)).forEach(r => {
+      if (r.order_ids.length === 1 && !['Hoàn thành', 'Hủy'].includes(r.status)) {
+        const p = {};
+        if (o.status === 'Hoàn thành') Object.assign(p, { status: 'Hoàn thành', drop_date: o.drop_date || U.today() });
+        else if (o.status === 'Hủy') p.status = 'Hủy';
+        else if (o.status === 'Đang vận chuyển' && r.status === 'Chưa bắt đầu') p.status = 'Đang chạy';
+        if (r.status === 'Chưa bắt đầu' && o.vehicle_id && o.vehicle_id !== r.vehicle_id) Object.assign(p, { vehicle_id: o.vehicle_id, driver_id: o.driver_id || (st.get('vehicle', o.vehicle_id) || {}).driver_id || '' });
+        syncRoute(r, user); if (!Object.keys(p).length) return;
+        const v = r.status === 'Đang chạy' && p.status && st.get('vehicle', r.vehicle_id); st.update('route', r.id, p, user);
+        if (v && v.state === 'Xe đang vận chuyển') st.update('vehicle', v.id, { state: 'Xe trống' }, user);
+      } else syncRoute(r, user);
+    });
+  }
+  // Tạo chuyến cho đơn (khi tài xế không dùng App)
+  function makeTrip(o, user) {
+    const st = S(); if (!o || !o.vehicle_id || st.tripOf(o.id)) return null;
+    const v = st.get('vehicle', o.vehicle_id) || {}, status = o.status === 'Hoàn thành' ? 'Hoàn thành' : o.status === 'Đang vận chuyển' ? 'Đang chạy' : 'Chưa bắt đầu';
+    return st.insert('route', { code: st.nextCode('route', 'CX'), type: o.move_type === 'Rỗng' ? 'Chuyến rỗng' : 'Chuyến có hàng', move_type: o.move_type || '', status, approve: 'Chưa phê duyệt', settle: 'Chưa quyết toán', vehicle_id: o.vehicle_id, driver_id: o.driver_id || v.driver_id || '', order_ids: [o.id], from_location: o.pickup_location || '', stuff_place: o.stuff_place || '', to_location: o.drop_location || '', pickup_date: o.pickup_date || U.today(), drop_date: status === 'Hoàn thành' ? o.drop_date || o.pickup_date || U.today() : '' }, user);
+  }
+  // Xoá / khôi phục đơn thì chuyến 1 đơn của nó đi theo (chuyến đã quyết toán được giữ lại)
+  function dropTrips(o, user) { const st = S(); st.all('route').filter(r => (r.order_ids || []).length === 1 && r.order_ids[0] === o.id && r.settle !== 'Đã quyết toán').forEach(r => { st.update('route', r.id, { del_with: o.id }, user); st.remove('route', r.id, user); }); }
+  function backTrips(o, user) { const st = S(); st.trash().filter(x => x.col === 'route' && x.rec.del_with === o.id).forEach(x => { st.restore('route', x.rec.id, user); st.update('route', x.rec.id, { del_with: '' }, user); }); }
   const orderFor = r => { const o = r.order_id && S().get('order', r.order_id); return o && !o._deleted ? o : S().all('order').find(x => x.status !== 'Hủy' && sameCont(x, r.cont_no, r.date)); };
   // Đề nghị chi phí "Chi hộ khách" đã duyệt -> 1 bản ghi Chi hộ; bỏ duyệt / xoá / đổi sang chi phí xe -> gỡ (trừ khi khách đã trả)
   function syncRequest(r, user) {
@@ -294,5 +318,5 @@
     return n;
   }
 
-  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, orderFor, chihoOfOrder, stampInvoiceNo, plateKey, nameKey };
+  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, stampInvoiceNo, plateKey, nameKey };
 })(window);
