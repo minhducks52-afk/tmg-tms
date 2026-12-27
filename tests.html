@@ -487,7 +487,7 @@
       startBtn.click(); await sleep(30); dq('#sheet-root form').requestSubmit(); await sleep(150);
       eq(SD.get('route', rid).status, 'Đang chạy', 'Trạng thái chuyến');
       dq('[data-r="' + rid + '"] [data-go="cost"]').click(); await sleep(30);
-      const f = dq('#sheet-root form'); f.amt.value = '350.000'; f.desc.value = 'Kiểm thử'; dq('#sheet-root [data-photo]').dataset.v = IMG;
+      const f = dq('#sheet-root form'); [...f.querySelectorAll('[name=cat]')].find(x => x.value === 'item:Sửa xe').click(); f.amt.value = '350.000'; f.desc.value = 'Kiểm thử'; dq('#sheet-root [data-photo]').dataset.v = IMG;
       f.requestSubmit(); await sleep(250);
       const c = SD.all('cost_request')[0];
       eq([c.amount, c.status, c.route_id, c.source, c.created_by], [350000, 'Chờ duyệt', rid, 'App', drv.name]);
@@ -542,7 +542,7 @@
       // Đề nghị chi phí trừ vào tạm ứng
       dq('[data-qa="cost"]').click(); await sleep(30);
       let f = dq('#sheet-root form'); eq(f.pm.value, 'Trừ vào tạm ứng', 'Mặc định trừ tạm ứng');
-      f.amt.value = '300.000'; f.desc.value = 'Phí nâng hạ'; f.requestSubmit(); await sleep(250);
+      [...f.querySelectorAll('[name=cat]')].find(x => x.value === 'item:Sửa xe').click(); f.amt.value = '300.000'; f.desc.value = 'Phí nâng hạ'; f.requestSubmit(); await sleep(250);
       const c = SD.all('cost_request').find(x => x.description === 'Phí nâng hạ');
       eq([c.advance_id, c.pay_method, c.status], [pv.id, 'Trừ vào tạm ứng', 'Chờ duyệt']);
       // Đổ dầu trừ vào tạm ứng
@@ -559,6 +559,41 @@
       // Quyết toán phiếu tạm ứng: tài xế hoàn lại 500.000
       await openRec('payment_voucher', pv.id); await clickAct('settleAdvance'); q3('#ok').click(); await sleep(60);
       const p2 = SA.get('payment_voucher', pv.id); eq([p2.adv_status, p2.adv_return], ['Đã quyết toán', 500000]);
+      ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
+    });
+
+    await t('Chi hộ từ App: nâng/hạ/vé cổng/lấy rỗng duyệt xong vào Chi hộ đúng khách, đúng đơn, không trùng; sửa xe vào chi phí xe', async () => {
+      const cu = SA.all('customer')[0], cu2 = SA.all('customer')[1], v = drv.vehicle_id, F0 = SA.finance({}); WA.confirm = () => true; login('admin');
+      const od = SA.insert('order', { code: 'DH-CH', order_no: 'TSTU7654321', status: 'Đang vận chuyển', customer_id: cu.id, vehicle_id: v, driver_id: drv.id, pickup_date: U.today(), lift_fee: 1500000, deposit: 200000 });
+      WA.TMG_BK.syncOrder(od); eq(WA.TMG_BK.chihoOfOrder(od).total, 1700000); await sleep(200);
+      const send = async (item, amt, order, cont, inv) => {
+        WD.document.querySelector('.nav [data-t="home"]').click(); await sleep(40); dq('[data-qa="cost"]').click(); await sleep(30);
+        const f = dq('#sheet-root form'), n = SD.all('cost_request').length; f.amt.value = U.money(amt); f.requestSubmit(); await sleep(60); eq(SD.all('cost_request').length, n, 'Chưa chọn khoản chi mà vẫn gửi');
+        f.querySelector('button.btn').disabled = false; [...f.querySelectorAll('[name=cat]')].find(x => x.value === 'item:' + item).click();
+        if (item === 'Sửa xe') ok(!f.od.offsetParent, 'Sửa xe không hỏi container');
+        else { ok(f.od.offsetParent, 'Phải hỏi container'); f.od.value = order || ''; f.od.dispatchEvent(new WD.Event('change', { bubbles: true })); eq(!!f.cont.offsetParent, !order, 'Ô số container'); f.cont.value = cont || ''; f.inv.value = inv || ''; }
+        f.pm.value = 'Tài xế ứng trước'; f.requestSubmit(); await sleep(250); return SD.all('cost_request').find(x => x.amount === amt && x.item === item);
+      };
+      const appr = async (id, pre) => { await openRec('cost_request', id); await clickAct('approveCost'); if (pre) pre(); q3('#ap').click(); await sleep(80); return SA.get('cost_request', id); };
+      const rec = id => SA.all('chi_ho').find(c => c.cost_request_id === id), T = () => { const x = WA.TMG_BK.chihoOfOrder(SA.get('order', od.id)); return [x.lift, x.drop, x.dep, x.total]; };
+      // Phí nâng đã ghi trên đơn 1.500.000, tài xế gửi đúng khoản đó -> không cộng đôi
+      const a = await send('Phí nâng', 1500000, od.id, '', 'HD-77'); eq([a.charge, a.customer_id, a.cont_no], ['Chi hộ khách', cu.id, 'TSTU7654321']); ok(!rec(a.id), 'Chưa duyệt mà đã vào chi hộ');
+      await appr(a.id); const ra = rec(a.id); eq([ra.customer_id, ra.order_id, ra.lift, ra.amount, ra.lift_inv, ra.kind], [cu.id, od.id, 1500000, 1500000, 'HD-77', 'Phí nâng']); eq(T(), [1500000, 0, 200000, 1700000], 'Phí nâng bị cộng đôi');
+      const b = await send('Phí hạ', 900000, od.id); await appr(b.id); const g = await send('Vé cổng', 50000, od.id); await appr(g.id);
+      eq(T(), [1500000, 900000, 250000, 2650000]); ok(/Vé cổng/.test(WA.TMG_BK.chihoOfOrder(od).note)); WA.TMG_BK.syncOrder(SA.get('order', od.id)); eq(T()[3], 2650000, 'Lưu lại đơn bị đổi chi hộ');
+      // Chưa có đơn: phải chọn khách khi duyệt; nhập đơn sau thì tự gắn theo số container
+      const r = await send('Lấy cont rỗng', 310000, '', 'tstu 1112223'); await openRec('cost_request', r.id); await clickAct('approveCost'); q3('#ap').click(); await sleep(40); ok(q3('#rvE').textContent, 'Không bắt chọn khách'); eq(SA.get('cost_request', r.id).status, 'Chờ duyệt');
+      q3('#rvK').value = cu.id; q3('#ap').click(); await sleep(80); eq([rec(r.id).customer_id, rec(r.id).order_id], [cu.id, '']);
+      const o2 = SA.insert('order', { code: 'DH-CH2', order_no: 'TSTU1112223', status: 'Hoàn thành', customer_id: cu2.id, vehicle_id: v, pickup_date: U.today() }); WA.TMG_BK.syncOrder(o2); eq([rec(r.id).customer_id, rec(r.id).order_id], [cu2.id, o2.id], 'Tự gắn đơn');
+      // Tài chính: chi hộ không vào chi phí xe, sửa xe thì có
+      const F1 = SA.finance({}); eq([F1.cost - F0.cost, F1.chiho - F0.chiho], [0, 2650000 + 310000]);
+      const s = await send('Sửa xe', 640000); eq(s.charge, 'Chi phí xe'); await appr(s.id); eq([SA.finance({}).cost - F0.cost, !!rec(s.id)], [640000, false]);
+      ok(SA.finance({}).rows.some(x => x.cat === 'Sửa xe'), 'Báo cáo khoản mục');
+      // Văn phòng đổi "Sửa xe" sang chi hộ khi duyệt; xoá đề nghị thì gỡ khỏi chi hộ và trả lại phí nâng trên đơn
+      const s2 = await send('Sửa xe', 120000); await appr(s2.id, () => { q3('#rvC').value = 'Chi hộ khách'; q3('#rvK').value = cu.id; }); eq([rec(s2.id).amount, SA.finance({}).cost - F0.cost], [120000, 640000]);
+      SA.remove('cost_request', a.id); WA.TMG_BK.syncRequest(SA.get('cost_request', a.id)); ok(!rec(a.id)); eq(T()[0], 1500000, 'Phí nâng ghi trên đơn phải trở lại');
+      // Từ chối: không vào chi hộ
+      const x = await send('Vé cổng', 70000, od.id); await openRec('cost_request', x.id); await clickAct('approveCost'); q3('#rr').value = 'Sai'; q3('#rj').click(); await sleep(60); ok(!rec(x.id) && SA.get('cost_request', x.id).status === 'Từ chối');
       ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
 

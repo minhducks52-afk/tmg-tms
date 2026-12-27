@@ -272,23 +272,34 @@
     cost(route) {
       const cats = Store.all('cost_category').filter(c => c.driver_app !== 'Không');
       const thisYm = U.today().slice(0, 7), prevYm = U.addMonths(thisYm, -1), salSum = l => l.reduce((s, r) => s + U.num(r.amount), 0);
+      // Đơn của xe trong 45 ngày gần đây; chọn sẵn đơn của chuyến đang chạy
+      const from = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10), run = route || myRoutes().find(r => r.status === 'Đang chạy');
+      const ords = Store.all(LITE() ? 'order_lite' : 'order').filter(o => o.vehicle_id === S.vehicle_id && o.status !== 'Hủy' && (o.drop_date || o.pickup_date || U.today()) >= from).sort((a, b) => String(b.pickup_date).localeCompare(String(a.pickup_date))).slice(0, 40);
+      const ordSel = ((run && run.order_ids) || []).find(id => ords.some(o => o.id === id)) || '';
       const salWait = myCosts().filter(r => Store.isSalaryAdvance(r) && ['Chờ duyệt', 'Kế toán đã duyệt', 'Đã duyệt'].includes(r.status));
       sheet('Đề nghị chi phí', `<form id="f">
-        <div class="f"><label>Khoản chi</label><div class="chips">${cats.map((c, i) => `<label><input type="radio" name="cat" value="${c.id}" ${i === 0 ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('') || '<label><input type="radio" name="cat" value="" checked><span>Chi phí khác</span></label>'}<label><input type="radio" name="cat" value="luong"><span>Ứng lương</span></label></div></div>
+        <div class="f"><label>Khoản chi</label><div class="chips">${Store.COST_ITEMS.map(([n]) => `<label><input type="radio" name="cat" value="item:${n}"><span>${n}</span></label>`).join('')}${cats.map(c => `<label><input type="radio" name="cat" value="${c.id}"><span>${esc(c.name)}</span></label>`).join('') || '<label><input type="radio" name="cat" value="khac"><span>Chi phí khác</span></label>'}<label><input type="radio" name="cat" value="luong"><span>Ứng lương</span></label></div></div>
         <div class="f"><label>Số tiền (đ)</label><input class="money" name="amt" inputmode="numeric" required placeholder="0"></div>
         <div class="two"><div class="f"><label>Ngày</label><input type="date" name="date" value="${U.today()}" required></div>
         <div class="f" data-cost><label>Hình thức</label><select name="pm">${advLeft() > 0 ? `<option value="Trừ vào tạm ứng" selected>Trừ vào tạm ứng (còn ${U.money(advLeft())} đ)</option>` : ''}<option>Tài xế ứng trước</option><option>Đề nghị tạm ứng</option></select></div></div>
         <div data-sal hidden><div class="f"><label>Trừ vào lương tháng</label><select name="sm">${[thisYm, prevYm].map(m => `<option value="${m}">Tháng ${m.slice(5)}/${m.slice(0, 4)}</option>`).join('')}</select></div>
         <div class="card" style="margin:0 0 14px"><div class="t"><span>Đã ứng, chưa trừ lương</span><b class="amt">${U.money(salSum(Store.openSalaryAdvances(S.driver_id)))} đ</b></div><div class="m">Đang chờ duyệt / chờ chi: ${U.money(salSum(salWait))} đ. Tiền ứng chỉ trừ vào lương sau khi văn phòng đã chi.</div></div></div>
+        <div data-ch hidden><div class="f"><label>Container / đơn hàng</label><select name="od">${ords.map(o => `<option value="${o.id}" ${o.id === ordSel ? 'selected' : ''}>${esc(o.order_no)} · ${esc(Store.label('customer', o.customer_id))} · ${U.date(o.pickup_date)}</option>`).join('')}<option value="" ${ordSel ? '' : 'selected'}>Nhập số container khác…</option></select></div>
+        <div data-man><div class="f"><label>Số container</label><input name="cont" autocapitalize="characters" placeholder="VD: EISU8359506"></div><div class="f"><label>Khách hàng (nếu biết)</label><select name="cust"><option value="">— Văn phòng chọn khi duyệt —</option>${Store.all('customer').map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div></div>
+        <div class="f" data-inv><label>Số hoá đơn (nếu có)</label><input name="inv"></div></div>
         <div data-cost>${routeSelect(route)}</div>
         <div class="f"><label>Nội dung</label><textarea name="desc" rows="2" placeholder="VD: Vé BOT Pháp Vân, bốc xếp tại kho..."></textarea></div>
         <div data-cost>${photo()}</div><button class="btn">Gửi đề nghị</button></form>`, (root, close) => {
         // Chọn "Ứng lương": ẩn hình thức / chuyến / ảnh, hiện tháng lương sẽ trừ
         const form = $('#f', root); const isSal = () => form.cat.value === 'luong';
-        const sync = () => { const on = isSal(); $$('[data-cost]', form).forEach(x => { x.hidden = on; }); $$('[data-sal]', form).forEach(x => { x.hidden = !on; }); form.desc.placeholder = on ? 'Lý do ứng lương (không bắt buộc)' : 'VD: Vé BOT Pháp Vân, bốc xếp tại kho...'; };
+        const itemOf = () => Store.COST_ITEMS.find(([n]) => form.cat.value === 'item:' + n);
+        const sync = () => { const on = isSal(); $$('[data-cost]', form).forEach(x => { x.hidden = on; }); $$('[data-sal]', form).forEach(x => { x.hidden = !on; }); const it = itemOf(), ch = !!it && it[1] === Store.CHI_HO; $('[data-ch]', form).hidden = !ch; $('[data-man]', form).hidden = !!form.od.value; $('[data-inv]', form).hidden = !ch || !/nâng|hạ/i.test(it[0]); form.desc.placeholder = on ? 'Lý do ứng lương (không bắt buộc)' : 'VD: Vé BOT Pháp Vân, bốc xếp tại kho...'; };
         form.addEventListener('change', sync); sync();
         form.onsubmit = async e => {
           e.preventDefault(); const f = new FormData(e.target); const amt = U.num(f.get('amt')); if (!amt) return toast('Nhập số tiền');
+          if (!form.cat.value) return toast('Chọn khoản chi');
+          const it = itemOf(), ch = !!it && it[1] === Store.CHI_HO, od = ch && f.get('od') ? ords.find(o => o.id === f.get('od')) : null, cont = od ? od.order_no : ch ? String(f.get('cont') || '').trim().toUpperCase() : '';
+          if (ch && !cont && /nâng|hạ/i.test(it[0])) return toast('Nhập số container');
           if (isSal()) {
             const sm = f.get('sm');
             ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: '', category_id: '', amount: amt, pay_method: Store.SALARY_ADVANCE, salary_month: sm, description: f.get('desc') || 'Ứng lương tháng ' + sm.slice(5) + '/' + sm.slice(0, 4), image: '', status: 'Chờ duyệt', approver: '' });
@@ -296,7 +307,7 @@
           }
           const adv = f.get('pm') === 'Trừ vào tạm ứng' ? Store.pickAdvance(S.driver_id, amt) : null;
           if (f.get('pm') === 'Trừ vào tạm ứng' && !adv) return toast('Không còn tiền tạm ứng');
-          ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: adv ? adv.id : '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: f.get('route'), category_id: f.get('cat'), amount: amt, pay_method: f.get('pm'), description: f.get('desc') || Store.label('cost_category', f.get('cat')), image: (await photoVal(root)), status: 'Chờ duyệt', approver: '' });
+          ins('cost_request', { code: Store.nextCode('cost_request', 'DN'), advance_id: adv ? adv.id : '', date: f.get('date'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, route_id: f.get('route'), category_id: it || f.get('cat') === 'khac' ? '' : f.get('cat'), item: it ? it[0] : '', charge: it ? it[1] : 'Chi phí xe', order_id: od ? od.id : '', cont_no: cont, customer_id: od ? od.customer_id : ch ? f.get('cust') : '', inv_no: ch && /nâng|hạ/i.test(it[0]) ? String(f.get('inv') || '').trim() : '', amount: amt, pay_method: f.get('pm'), description: f.get('desc') || (it ? it[0] + (cont ? ' ' + cont : '') : Store.label('cost_category', f.get('cat')) || 'Chi phí khác'), image: (await photoVal(root)), status: 'Chờ duyệt', approver: '' });
           done(close, adv ? `Đã gửi — trừ vào tạm ứng ${adv.code}, còn ${U.money(Store.advanceUse(adv).remain)} đ` : 'Đã gửi đề nghị — chờ duyệt');
         };
       });

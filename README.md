@@ -49,7 +49,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 
 ## Doanh thu, chi hộ và công nợ khách
 - **Doanh thu = tiền cước gồm VAT** (đổi sang "Trước VAT" tại *Thiết lập công ty*). Áp dụng cho Tổng quan, lãi lỗ, biểu đồ.
-- **Chi hộ (nâng/hạ)**: mục riêng cho tiền công ty trả hộ khách (nâng, hạ, cược cont…). Khách trả lại; **không** tính vào doanh thu, chi phí, lãi.
+- **Chi hộ khách**: mục riêng cho tiền công ty trả hộ khách (nâng, hạ, vé cổng, lấy rỗng, cược cont…). Tài xế gửi từ App (chọn khoản chi + container), văn phòng duyệt xong tự vào đây; phí nâng/hạ trùng với số ghi trên đơn hoặc file Excel tự gộp, không tính hai lần. Khách trả lại; **không** tính vào doanh thu, chi phí, lãi.
 - **Khách thanh toán**: chỉ nhập số tiền thì tự trừ vào cước / chi hộ **cũ nhất**; hoặc trên trang *Công nợ & thanh toán* bấm "Thu tiền" ở hóa đơn / tick hóa đơn cần trừ. Trả dư được giữ lại và tự trừ khi phát sinh nợ mới.
 - **Công nợ & thanh toán**: còn phải thu theo từng hóa đơn (số HĐ) và từng tháng, tách cước và chi hộ; lọc theo khách / tháng / trạng thái; biểu đồ; xuất Excel.
 - **Tổng quan**: chọn tháng bất kỳ; thêm số chi hộ, cước / chi hộ khách còn nợ và biểu đồ.

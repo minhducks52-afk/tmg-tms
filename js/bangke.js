@@ -10,11 +10,20 @@
   const dOf = o => o.drop_date || o.pickup_date || '';
 
   // Chi hộ của 1 đơn: ưu tiên bản ghi Chi hộ gắn đơn (có thể đã sửa tay), không có thì lấy từ đơn
-  function chihoRec(o) { return S().all('chi_ho').find(c => c.order_id === o.id); }
+  function chihoRec(o) { return S().all('chi_ho').find(c => c.order_id === o.id && !c.cost_request_id); }
+  // Các khoản tài xế gửi từ App, đã duyệt, thuộc đơn này
+  const appRecs = o => S().all('chi_ho').filter(c => c.order_id === o.id && c.cost_request_id);
+  const appSum = (o, k) => appRecs(o).reduce((s, c) => s + num(c[k]), 0);
   function chihoOfOrder(o) {
+    const b = chihoBase(o), ap = appRecs(o); if (!ap.length) return Object.assign(b, { note: '' });
+    const inv = (a, k) => [...new Set([a].concat(ap.map(c => c[k])).filter(Boolean))].join(', ');
+    const other = {}; ap.filter(c => num(c.deposit)).forEach(c => { other[c.kind] = (other[c.kind] || 0) + num(c.deposit); });
+    return { lift: b.lift + appSum(o, 'lift'), liftInv: inv(b.liftInv, 'lift_inv'), drop: b.drop + appSum(o, 'drop'), dropInv: inv(b.dropInv, 'drop_inv'), dep: b.dep + appSum(o, 'deposit'), total: b.total + appSum(o, 'amount'), note: Object.entries(other).map(([k, v]) => k + ' ' + U.money(v)).join('; ') };
+  }
+  function chihoBase(o) {
     const c = chihoRec(o);
     if (c) return { lift: num(c.lift), liftInv: c.lift_inv || o.lift_inv || '', drop: num(c.drop), dropInv: c.drop_inv || o.drop_inv || '', dep: num(c.deposit), total: num(c.amount) };
-    const lift = num(o.lift_fee), drop = num(o.drop_fee), dep = num(o.deposit);
+    const lift = Math.max(0, num(o.lift_fee) - appSum(o, 'lift')), drop = Math.max(0, num(o.drop_fee) - appSum(o, 'drop')), dep = num(o.deposit);
     return { lift, liftInv: o.lift_inv || '', drop, dropInv: o.drop_inv || '', dep, total: lift + drop + dep };
   }
 
@@ -157,7 +166,7 @@
       chl.forEach((x, i) => {
         const r = first + i; rowCommon(sh, r, x, c0, route);
         cc.forEach(({ k, st, c }) => sh.set(c, r, x.ch[k] || '', st));
-        sh.set(cTot, r, x.ch.total, 'money', moneyCols.map(m => A(m.c) + r).join('+')).set(cNote, r, '', 'tdl');
+        sh.set(cTot, r, x.ch.total, 'money', moneyCols.map(m => A(m.c) + r).join('+')).set(cNote, r, x.ch.note || '', 'tdl');
         sh.set(cDesc, r, x.desc.replace('Cước vận chuyển tuyến', 'Chi hộ nâng/hạ tuyến'), 'nowrap');
       });
       const last = first + chl.length - 1, tr = last + 1;
@@ -183,19 +192,56 @@
   }
 
   /* ---------- Đồng bộ đơn hàng -> doanh thu + chi hộ ---------- */
-  // Gọi sau khi lưu đơn. Trả về { revenue: 'tạo'|'sửa'|'', chiho: 'tạo'|'sửa'|'xoá'|'' }
-  function syncOrder(o, user) {
-    const out = { revenue: '', chiho: '' }; if (!o || o._deleted) return out;
-    const st = S();
-    // Chi hộ
-    const lift = num(o.lift_fee), drop = num(o.drop_fee), dep = num(o.deposit), sum = lift + drop + dep;
+  // Phí nâng / hạ ghi trên đơn là TỔNG của container: phần tài xế đã gửi từ App được trừ ra để không tính hai lần
+  function syncChiho(o, user) {
+    const st = S(); let did = '';
+    const lift = Math.max(0, num(o.lift_fee) - appSum(o, 'lift')), drop = Math.max(0, num(o.drop_fee) - appSum(o, 'drop')), dep = num(o.deposit), sum = lift + drop + dep;
     const c = chihoRec(o);
     const kind = lift && drop ? 'Nâng + hạ' : lift ? 'Phí nâng' : drop ? 'Phí hạ' : 'Cược cont';
     const chv = { date: dOf(o) || U.today(), customer_id: o.customer_id, vehicle_id: o.vehicle_id || '', cont_no: o.order_no, lift, drop, deposit: dep, amount: sum, lift_inv: o.lift_inv || '', drop_inv: o.drop_inv || '', kind };
     if (sum > 0) {
-      if (!c) { st.insert('chi_ho', Object.assign({ code: st.nextCode('chi_ho', 'CH'), order_id: o.id, invoice_ref: o.invoice_ref || '' }, chv), user); out.chiho = 'tạo'; }
-      else { const p = {}; Object.keys(chv).forEach(k => { if (String(c[k] ?? '') !== String(chv[k] ?? '')) p[k] = chv[k]; }); if (Object.keys(p).length) { st.update('chi_ho', c.id, p, user); out.chiho = 'sửa'; } }
-    } else if (c && (num(c.lift) || num(c.drop) || num(c.deposit)) && !st.paidOf('chi_ho', c.id)) { st.remove('chi_ho', c.id, user); out.chiho = 'xoá'; }
+      if (!c) { st.insert('chi_ho', Object.assign({ code: st.nextCode('chi_ho', 'CH'), order_id: o.id, invoice_ref: o.invoice_ref || '' }, chv), user); did = 'tạo'; }
+      else { const p = {}; Object.keys(chv).forEach(k => { if (String(c[k] ?? '') !== String(chv[k] ?? '')) p[k] = chv[k]; }); if (Object.keys(p).length) { st.update('chi_ho', c.id, p, user); did = 'sửa'; } }
+    } else if (c && (num(c.lift) || num(c.drop) || num(c.deposit)) && (!st.paidOf('chi_ho', c.id) || appRecs(o).length)) { st.remove('chi_ho', c.id, user); did = 'xoá'; } // đã có khoản từ App thay thế: tiền khách trả tự chuyển sang khoản đó
+    return did;
+  }
+  const dayDiff = (a, b) => Math.abs(new Date(String(a).slice(0, 10)) - new Date(String(b).slice(0, 10))) / 864e5;
+  const sameCont = (o, no, date) => plateKey(no) && plateKey(o.order_no) === plateKey(no) && dayDiff(dOf(o) || U.today(), date || U.today()) <= 15;
+  const live = id => { const o = id && S().get('order', id); return !!o && !o._deleted; };
+  // Nhập từ file Excel: đơn trùng container với khoản tài xế đã gửi thì gộp, không tính hai lần
+  const mergeApp = (o, user) => { linkApp(o, user); if (appRecs(o).length) syncChiho(o, user); };
+  // Đơn nhập sau khi tài xế đã gửi chi phí: gắn theo số container (lệch tối đa 15 ngày); đổi khách trên đơn thì đổi theo
+  function linkApp(o, user) {
+    const st = S();
+    st.all('chi_ho').filter(c => c.cost_request_id && !live(c.order_id) && sameCont(o, c.cont_no, c.date)).forEach(c => { st.update('chi_ho', c.id, { order_id: o.id, customer_id: o.customer_id, invoice_ref: c.invoice_ref || o.invoice_ref || '' }, user); st.update('cost_request', c.cost_request_id, { order_id: o.id, customer_id: o.customer_id }, user); });
+    appRecs(o).filter(c => c.customer_id !== o.customer_id).forEach(c => st.update('chi_ho', c.id, { customer_id: o.customer_id }, user));
+  }
+  const orderFor = r => { const o = r.order_id && S().get('order', r.order_id); return o && !o._deleted ? o : S().all('order').find(x => x.status !== 'Hủy' && sameCont(x, r.cont_no, r.date)); };
+  // Đề nghị chi phí "Chi hộ khách" đã duyệt -> 1 bản ghi Chi hộ; bỏ duyệt / xoá / đổi sang chi phí xe -> gỡ (trừ khi khách đã trả)
+  function syncRequest(r, user) {
+    if (!r) return '';
+    const st = S(), c = st.all('chi_ho').find(x => x.cost_request_id === r.id);
+    const o = orderFor(r), customer = (o && o.customer_id) || r.customer_id || '';
+    const redo = id => { const x = id && st.get('order', id); if (x && !x._deleted && (num(x.lift_fee) || num(x.drop_fee))) syncChiho(x, user); };
+    if (r._deleted || !st.isChiHo(r) || !['Đã duyệt', 'Đã chi'].includes(r.status) || !customer) {
+      if (!c || st.paidOf('chi_ho', c.id)) return '';
+      st.remove('chi_ho', c.id, user); redo(c.order_id); return 'xoá';
+    }
+    const amt = num(r.amount), k = r.item === 'Phí nâng' ? 'lift' : r.item === 'Phí hạ' ? 'drop' : 'deposit';
+    const v = { date: r.date, customer_id: customer, vehicle_id: r.vehicle_id || '', order_id: o ? o.id : '', cont_no: (o && o.order_no) || r.cont_no || '', kind: r.item || 'Phí khác', lift: 0, drop: 0, deposit: 0, amount: amt, lift_inv: k === 'lift' ? r.inv_no || '' : '', drop_inv: k === 'drop' ? r.inv_no || '' : '', image: r.image || '', note: r.description || '' };
+    v[k] = amt;
+    if (c) st.update('chi_ho', c.id, v, user);
+    else st.insert('chi_ho', Object.assign({ code: st.nextCode('chi_ho', 'CH'), cost_request_id: r.id, invoice_ref: (o && o.invoice_ref) || '' }, v), user);
+    if (c && c.order_id && c.order_id !== v.order_id) redo(c.order_id);
+    redo(v.order_id); return c ? 'sửa' : 'tạo';
+  }
+
+  // Gọi sau khi lưu đơn. Trả về { revenue: 'tạo'|'sửa'|'', chiho: 'tạo'|'sửa'|'xoá'|'' }
+  function syncOrder(o, user) {
+    const out = { revenue: '', chiho: '' }; if (!o || o._deleted) return out;
+    const st = S();
+    linkApp(o, user);
+    out.chiho = syncChiho(o, user);
     // Doanh thu cước (chỉ đơn đã hoàn thành, có xe và có cước)
     const base = num(o.freight) + num(o.anchor_fee) + num(o.storage_fee) + num(o.extra_fee);
     const rv = st.all('revenue').find(r => r.order_id === o.id && r.status !== 'Từ chối');
@@ -225,5 +271,5 @@
     return n;
   }
 
-  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, stampInvoiceNo, plateKey, nameKey };
+  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, orderFor, chihoOfOrder, stampInvoiceNo, plateKey, nameKey };
 })(window);

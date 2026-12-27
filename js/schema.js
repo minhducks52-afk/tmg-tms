@@ -103,7 +103,7 @@
     f('km_actual', 'Số km thực tế', 'num', { readonly: true, calc: r => Math.max(0, U.num(r.km_end) - U.num(r.km_start)) || U.num(r.km_actual) }),
     f('km_quota', 'Số km theo định mức', 'num'),
     f('advance', 'Tiền tạm ứng chuyến', 'money', { sum: true }),
-    f('total_cost', 'Tổng CP', 'money', { sum: true, readonly: true, virtual: r => Store.all('cost_request').filter(c => c.route_id === r.id && ['Đã duyệt', 'Đã chi'].includes(c.status)).reduce((s, c) => s + U.num(c.amount), 0) + Store.all('route_fuel').filter(c => c.route_id === r.id).reduce((s, c) => s + U.num(c.total), 0) }),
+    f('total_cost', 'Tổng CP', 'money', { sum: true, readonly: true, virtual: r => Store.all('cost_request').filter(c => c.route_id === r.id && !Store.isChiHo(c) && ['Đã duyệt', 'Đã chi'].includes(c.status)).reduce((s, c) => s + U.num(c.amount), 0) + Store.all('route_fuel').filter(c => c.route_id === r.id).reduce((s, c) => s + U.num(c.total), 0) }),
     f('settle', 'Quyết toán', 'select', { options: ['Chưa quyết toán', 'Đã quyết toán'], def: 'Chưa quyết toán', badge: true, lock: true }),
     f('settle_amount', 'Số tiền quyết toán', 'money', { readonly: true, list: false }), f('settled_at', 'Ngày quyết toán', 'date', { readonly: true, list: false }),
     f('note', 'Ghi chú', 'textarea', { list: false })
@@ -161,12 +161,12 @@
   ], { rowActions: ['confirmRevenue'], note: 'Chỉ doanh thu "Đã xác nhận" được tính vào báo cáo. Doanh thu tính theo cước GỒM VAT (đổi trong Thiết lập công ty). Phí nâng/hạ trả hộ khách nhập ở mục "Chi hộ", không nhập ở đây.' });
 
   // Chi hộ: tiền công ty trả hộ khách (nâng/hạ, cược cont…) — khách thanh toán lại; KHÔNG tính vào doanh thu / lãi
-  def('chi_ho', 'Chi hộ (nâng/hạ)', 'Tài chính', [
+  def('chi_ho', 'Chi hộ khách', 'Tài chính', [
     f('code', 'Mã', 'code', { prefix: 'CH' }), f('date', 'Ngày', 'date', { def: 'today', required: true }),
     refCustomer({ required: true }), refVehicle(),
     f('order_id', 'Đơn hàng', 'ref', { ref: 'order', show: 'order_no', list: false }),
     f('cont_no', 'Số container'),
-    f('kind', 'Loại chi hộ', 'select', { options: ['Nâng + hạ', 'Phí nâng', 'Phí hạ', 'Cược cont', 'Phí khác'], def: 'Nâng + hạ' }),
+    f('kind', 'Loại chi hộ', 'select', { options: ['Nâng + hạ', 'Phí nâng', 'Phí hạ', 'Vé cổng', 'Lấy cont rỗng', 'Sửa xe', 'Cược cont', 'Phí khác'], def: 'Nâng + hạ' }),
     f('lift', 'Phí nâng', 'money', { list: false }), f('lift_inv', 'Số HĐ phí nâng', 'text', { list: false }),
     f('drop', 'Phí hạ', 'money', { list: false }), f('drop_inv', 'Số HĐ phí hạ', 'text', { list: false }), f('deposit', 'Cược / phí khác', 'money', { list: false }),
     f('amount', 'Số tiền chi hộ', 'money', { required: true, sum: true, hint: 'Để trống thì tự cộng phí nâng + hạ + cược', calc: r => U.num(r.lift) + U.num(r.drop) + U.num(r.deposit) || U.num(r.amount) }),
@@ -174,8 +174,9 @@
     f('paid', 'Khách đã trả', 'money', { readonly: true, sum: true, virtual: r => Store.paidOf('chi_ho', r.id) }),
     f('remain', 'Còn phải thu', 'money', { readonly: true, sum: true, virtual: r => { const x = Store.receivables().byKey.get('chi_ho|' + r.id); return x ? x.remain : U.num(r.amount); } }),
     f('pay_state', 'Khách thanh toán', 'text', { readonly: true, badge: true, virtual: r => (Store.receivables().byKey.get('chi_ho|' + r.id) || {}).status || '' }),
+    f('cost_request_id', 'Đề nghị của tài xế', 'ref', { ref: 'cost_request', show: 'code', readonly: true }), f('image', 'Chứng từ', 'image', { list: false }),
     f('note', 'Ghi chú', 'textarea', { list: false })
-  ], { note: 'Tiền công ty trả hộ khách (nâng/hạ, cược…). Không tính vào doanh thu, chi phí, lãi lỗ; khách thanh toán lại cùng hóa đơn. Theo dõi tại "Công nợ & thanh toán".' });
+  ], { note: 'Tiền công ty trả hộ khách (nâng/hạ, vé cổng, lấy rỗng, cược…). Khoản tài xế gửi từ App tự vào đây khi được duyệt. Không tính vào doanh thu, chi phí, lãi lỗ; khách thanh toán lại cùng hóa đơn. Theo dõi tại "Công nợ & thanh toán".' });
 
   // Khách thanh toán: nhập số tiền (tự trừ khoản cũ nhất) hoặc chọn hóa đơn / chi hộ cụ thể trên trang "Công nợ & thanh toán"
   def('customer_payment', 'Khách thanh toán', 'Tài chính', [
@@ -190,7 +191,11 @@
   def('cost_request', 'Đề nghị chi phí', 'Tài chính', [
     f('code', 'Mã đề nghị', 'code', { prefix: 'DN' }), f('date', 'Ngày phát sinh', 'date', { def: 'today', required: true }),
     refVehicle({ required: true }), refDriver(), f('route_id', 'Chuyến xe', 'ref', { ref: 'route', show: 'code' }),
-    refCat({ optional: r => Store.isSalaryAdvance(r) }), f('amount', 'Số tiền', 'money', { required: true, sum: true }),
+    f('item', 'Khoản chi', 'select', { options: Store.COST_ITEMS.map(x => x[0]), hint: 'Chọn khoản có sẵn, hoặc để trống và chọn khoản mục chi phí' }),
+    refCat({ optional: r => Store.isSalaryAdvance(r) || !!r.item }), f('amount', 'Số tiền', 'money', { required: true, sum: true }),
+    f('charge', 'Tính vào', 'select', { options: ['Chi phí xe', Store.CHI_HO], def: 'Chi phí xe', hint: 'Chi hộ khách: duyệt xong tự vào mục Chi hộ, khách trả lại, không tính chi phí xe' }),
+    f('customer_id', 'Khách hàng (chi hộ)', 'ref', { ref: 'customer', list: false }), f('order_id', 'Đơn hàng', 'ref', { ref: 'order', show: 'order_no', list: false }),
+    f('cont_no', 'Số container'), f('inv_no', 'Số hoá đơn', 'text', { list: false }),
     f('pay_method', 'Hình thức', 'select', { options: ['Tài xế ứng trước', 'Trừ vào tạm ứng', 'Đề nghị tạm ứng', 'Công ty chi trực tiếp', Store.SALARY_ADVANCE], def: 'Tài xế ứng trước' }),
     f('salary_month', 'Ứng lương tháng (YYYY-MM)', 'text', { list: false, hint: 'Chỉ dùng cho Ứng lương. Để trống = tháng của ngày phát sinh' }),
     f('salary_id', 'Đã trừ vào bảng lương', 'ref', { ref: 'salary', show: 'code', readonly: true, list: false }),

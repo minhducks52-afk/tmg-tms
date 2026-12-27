@@ -584,8 +584,8 @@
     Store.all('revenue').forEach(r => { if (r.status !== 'Đã xác nhận' || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'rev', vehicle: r.vehicle_id, date: r.date, cat: r.type || 'Cước vận chuyển', amount: Store.revValue(r) }); });
     // Chi hộ khách (nâng/hạ, cược…): theo dõi riêng, KHÔNG tính vào doanh thu / chi phí / lãi
     Store.all('chi_ho').forEach(r => { if (!inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'chiho', vehicle: r.vehicle_id, date: r.date, cat: r.kind || 'Chi hộ', amount: U.num(r.amount) }); });
-    // Ứng lương không phải chi phí của xe (là lương trả trước, trừ lại ở bảng lương)
-    Store.all('cost_request').forEach(r => { if (Store.isSalaryAdvance(r) || !['Đã duyệt', 'Đã chi'].includes(r.status) || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Đề nghị chi phí', vehicle: r.vehicle_id, date: r.date, cat: Store.label('cost_category', r.category_id) || 'Khác', amount: U.num(r.amount) }); });
+    // Không phải chi phí của xe: ứng lương (trừ lại ở bảng lương) và chi hộ khách (khách trả lại, tính qua chi_ho)
+    Store.all('cost_request').forEach(r => { if (Store.isSalaryAdvance(r) || Store.isChiHo(r) || !['Đã duyệt', 'Đã chi'].includes(r.status) || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Đề nghị chi phí', vehicle: r.vehicle_id, date: r.date, cat: Store.costName(r) || 'Khác', amount: U.num(r.amount) }); });
     // Chi phí vận hành kỳ Quý / Năm: chia đều 3 / 12 tháng kể từ tháng hạch toán (phần lẻ dồn vào tháng cuối)
     Store.all('op_cost').forEach(r => {
       if (!vOk(r.vehicle_id)) return;
@@ -652,7 +652,11 @@
      chi sau khi tài xế đã xác nhận lương tháng đó thì chuyển sang bảng lương tháng kế tiếp. */
   Store.SALARY_ADVANCE = 'Ứng lương (trừ vào lương)';
   Store.isSalaryAdvance = r => !!r && r.pay_method === Store.SALARY_ADVANCE;
-  Store.costName = r => Store.isSalaryAdvance(r) ? 'Ứng lương' : Store.label('cost_category', r.category_id);
+  Store.costName = r => Store.isSalaryAdvance(r) ? 'Ứng lương' : r.item || Store.label('cost_category', r.category_id);
+  // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
+  Store.CHI_HO = 'Chi hộ khách';
+  Store.COST_ITEMS = [['Phí nâng', Store.CHI_HO], ['Phí hạ', Store.CHI_HO], ['Vé cổng', Store.CHI_HO], ['Lấy cont rỗng', Store.CHI_HO], ['Sửa xe', 'Chi phí xe']];
+  Store.isChiHo = r => !!r && r.charge === Store.CHI_HO && !Store.isSalaryAdvance(r);
   Store.advanceMonth = r => r.salary_month || U.month(r.date);
   // Khoản ứng lương đã chi mà chưa trừ vào bảng lương nào (bảng lương bị huỷ / xoá thì tính lại là chưa trừ)
   Store.openSalaryAdvances = function (driverId, ym) {

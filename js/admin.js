@@ -434,7 +434,7 @@
         const id = b.closest('tr').dataset.id; const r = Store.get(mod.key, id); const act = b.dataset.a;
         if (act === 'edit') openForm(mod, r, drawBody);
         else if (act === 'dup') duplicate(mod, r, drawBody);
-        else if (act === 'del') { if (confirm('Chuyển bản ghi này vào thùng rác? (Có thể khôi phục trong Quản trị → Thùng rác)')) { Store.remove(mod.key, id); st.sel.delete(id); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } }
+        else if (act === 'del') { if (confirm('Chuyển bản ghi này vào thùng rác? (Có thể khôi phục trong Quản trị → Thùng rác)')) { Store.remove(mod.key, id); if (mod.key === 'cost_request') AFTER_SAVE.cost_request(Store.get(mod.key, id)); st.sel.delete(id); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } }
         else ROW_ACTIONS[act].run(r, drawBody);
       });
     };
@@ -444,7 +444,7 @@
       const bulks = acts.filter(a => ROW_ACTIONS[a].bulk).map(a => { const b = ROW_ACTIONS[a].bulk; const n = sel.filter(b.ok).length; return n ? `<button class="btn sm ok" data-b="${a}">${ic('check')} ${esc(b.label)} (${n})</button>` : ''; }).join('');
       box.innerHTML = `<div class="bulkbar">Đã chọn ${st.sel.size}<span style="flex:1"></span>${bulks}${ro ? '' : `<button class="btn sm danger" id="bdel">${ic('trash')} Xoá</button>`}<button class="btn sm ghost" id="bx">Bỏ chọn</button></div>`;
       $$('[data-b]', box).forEach(b => b.onclick = () => { const def = ROW_ACTIONS[b.dataset.b].bulk; const list = sel.filter(def.ok); if (def.run(list) !== false) { st.sel.clear(); drawBody(); refreshBell(); } });
-      if ($('#bdel', box)) $('#bdel', box).onclick = () => { if (confirm(`Chuyển ${st.sel.size} bản ghi đã chọn vào thùng rác?`)) { st.sel.forEach(id => Store.remove(mod.key, id)); st.sel.clear(); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } };
+      if ($('#bdel', box)) $('#bdel', box).onclick = () => { if (confirm(`Chuyển ${st.sel.size} bản ghi đã chọn vào thùng rác?`)) { st.sel.forEach(id => { Store.remove(mod.key, id); if (mod.key === 'cost_request') AFTER_SAVE.cost_request(Store.get(mod.key, id)); }); st.sel.clear(); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } };
       $('#bx', box).onclick = () => { st.sel.clear(); drawBody(); };
     };
     $('#q').oninput = e => { st.q = e.target.value; st.page = 1; clearTimeout(e.target._t); e.target._t = setTimeout(drawBody, 200); };
@@ -642,7 +642,9 @@
   /* ---------- Row / bulk / header actions ---------- */
   // Duyệt 2 cấp: Kế toán duyệt (không giới hạn số tiền) -> Quản trị viên xác nhận -> "Đã duyệt".
   // Quản trị viên duyệt một đề nghị "Chờ duyệt" thì đi thẳng tới "Đã duyệt".
-  const approveRec = (r, ok) => {
+  const approveRec = (r, ok) => { const n = approveStep(r, ok); TMG_BK.syncRequest(n); return n; };
+  const needCust = r => { const o = Store.isChiHo(r) && TMG_BK.orderFor(r); return Store.isChiHo(r) && !(o && o.customer_id) && !r.customer_id; };
+  const approveStep = (r, ok) => {
     const s = session(); const t = U.now();
     if (ok !== true) return Store.update('cost_request', r.id, { status: 'Từ chối', approver: s.name, approved_at: t, reject_reason: ok });
     if (r.status === 'Chờ duyệt' && !isFinal()) return Store.update('cost_request', r.id, { status: 'Kế toán đã duyệt', acc_approver: s.name, acc_approved_at: t, reject_reason: '' });
@@ -651,6 +653,22 @@
     if (r.advance_id && Store.get('payment_voucher', r.advance_id)) return Store.update('cost_request', r.id, Object.assign(fin, { status: 'Đã chi', paid_at: U.today(), voucher_id: r.advance_id }));
     return Store.update('cost_request', r.id, Object.assign(fin, { status: 'Đã duyệt' }));
   };
+  // Hộp duyệt: chọn tính vào Chi hộ khách hay Chi phí xe, và khách hàng
+  function chargeBox(r) {
+    if (Store.isSalaryAdvance(r)) return {};
+    const o = TMG_BK.orderFor(r), ch = o ? TMG_BK.chihoOfOrder(o) : null, cust = (o && o.customer_id) || r.customer_id || '';
+    return {
+      html: `<div class="field" style="margin-top:14px"><label for="rvC">Tính vào</label><select id="rvC">${['Chi phí xe', Store.CHI_HO].map(x => `<option ${x === (r.charge || 'Chi phí xe') ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div id="rvB"><div class="field" style="margin-top:10px"><label for="rvK">Khách hàng trả lại</label><select id="rvK" ${o ? 'disabled' : ''}><option value=""></option>${Store.all('customer').map(c => `<option value="${c.id}" ${c.id === cust ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <div class="hint">${o ? `Đơn ${esc(o.order_no)}: chi hộ hiện có — nâng ${U.money(ch.lift)}, hạ ${U.money(ch.drop)}, khác ${U.money(ch.dep)} đ.` : 'Chưa có đơn hàng khớp số container: chọn khách. Nhập đơn sau thì hệ thống tự gắn.'}</div></div><div class="err" id="rvE"></div>`,
+      init(layer) { const s = $('#rvC', layer), f = () => { $('#rvB', layer).style.display = s.value === Store.CHI_HO ? '' : 'none'; }; s.onchange = f; f(); },
+      read(layer) {
+        const charge = $('#rvC', layer).value, k = $('#rvK', layer).value;
+        if (charge === Store.CHI_HO && !k) { $('#rvE', layer).textContent = 'Chi hộ phải chọn khách hàng'; return false; }
+        return charge === Store.CHI_HO ? { charge, customer_id: k, order_id: o ? o.id : '' } : { charge };
+      }
+    };
+  }
   const canStep = r => (r.status === 'Chờ duyệt' && canApprove()) || (r.status === 'Kế toán đã duyệt' && isFinal());
   // Đánh dấu "Đã chi" + tự tạo phiếu chi
   function markPaid(r, method) {
@@ -687,11 +705,11 @@
         reviewModal(lvl2 ? 'Xác nhận duyệt chi (Quản trị viên)' : (isFinal() ? 'Duyệt đề nghị chi phí (Quản trị viên)' : 'Duyệt đề nghị chi phí (Kế toán)'), [
           ['Mã', esc(r.code)], ['Xe', esc(Store.label('vehicle', r.vehicle_id))], ['Tài xế', esc(Store.label('driver', r.driver_id))], ['Khoản mục', esc(Store.costName(r))],
           ['Số tiền', `<b>${U.money(r.amount)} đ</b>`], ['Ngày', U.date(r.date)], ['Nội dung', esc(r.description)], ['Hình thức', esc(r.pay_method)]
-        ].concat(Store.isSalaryAdvance(r) ? [['Trừ vào lương tháng', esc(Store.advanceMonth(r))], ['Lương cơ bản', U.money((Store.get('driver', r.driver_id) || {}).base_salary) + ' đ'], ['Đã ứng, chưa trừ', U.money(Store.openSalaryAdvances(r.driver_id).reduce((s, x) => s + U.num(x.amount), 0)) + ' đ']] : []).concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · còn ${U.money(Store.advanceUse(pv).remain)} đ<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? (Store.isSalaryAdvance(r) ? 'Đã duyệt, chờ chi tiền (trừ vào lương sau khi chi)' : 'Đã duyệt (tính vào chi phí xe)') : 'Chuyển Quản trị viên xác nhận']]), r.image,
-        ok => { approveRec(r, ok); const n = Store.get('cost_request', r.id); toast(ok === true ? (n.status === 'Đã duyệt' ? 'Đã duyệt ' : 'Kế toán đã duyệt, chờ QTV xác nhận: ') + r.code : 'Đã từ chối ' + r.code); draw && draw(); refreshBell(); });
+        ].concat(r.cont_no ? [['Container', esc(r.cont_no)]] : [], r.inv_no ? [['Số hoá đơn', esc(r.inv_no)]] : []).concat(Store.isSalaryAdvance(r) ? [['Trừ vào lương tháng', esc(Store.advanceMonth(r))], ['Lương cơ bản', U.money((Store.get('driver', r.driver_id) || {}).base_salary) + ' đ'], ['Đã ứng, chưa trừ', U.money(Store.openSalaryAdvances(r.driver_id).reduce((s, x) => s + U.num(x.amount), 0)) + ' đ']] : []).concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · còn ${U.money(Store.advanceUse(pv).remain)} đ<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? (Store.isSalaryAdvance(r) ? 'Đã duyệt, chờ chi tiền (trừ vào lương sau khi chi)' : 'Đã duyệt') : 'Chuyển Quản trị viên xác nhận']]), r.image,
+        (ok, patch) => { approveRec(patch ? Store.update('cost_request', r.id, patch) : r, ok); const n = Store.get('cost_request', r.id); toast(ok === true ? (n.status === 'Đã duyệt' ? 'Đã duyệt ' : 'Kế toán đã duyệt, chờ QTV xác nhận: ') + r.code + (Store.isChiHo(n) && n.status !== 'Kế toán đã duyệt' ? ' — đã vào Chi hộ' : '') : 'Đã từ chối ' + r.code); draw && draw(); refreshBell(); }, chargeBox(r));
       },
       bulk: {
-        label: 'Duyệt', ok: r => canStep(r),
+        label: 'Duyệt', ok: r => canStep(r) && !needCust(r), // chi hộ chưa rõ khách phải mở từng phiếu để chọn
         run(list) {
           if (!canApprove()) { alert('Vai trò của bạn không có quyền duyệt chi phí.'); return false; }
           const sum = list.reduce((s, r) => s + U.num(r.amount), 0);
@@ -895,6 +913,8 @@
     if (Object.keys(patch).length) Store.update('invoice', id, patch);
   }
   const AFTER_SAVE = {
+    // Đề nghị chi phí "Chi hộ khách" đã duyệt -> tự ghi / sửa / gỡ ở mục Chi hộ
+    cost_request: (r, old) => TMG_BK.syncRequest(r || (old && Store.get('cost_request', old.id))),
     // Bảng lương nhập tay: tự trừ các khoản ứng lương qua App đã chi, chưa trừ
     salary: (r, old) => { if (!r) return; const n = Store.linkSalaryAdvances(r.id, !old); if (n && U.num(n.app_advance) !== U.num(old && old.app_advance)) toast('Đã trừ ứng lương qua App ' + U.money(n.app_advance) + ' đ'); },
     // Đơn hàng: tự ghi doanh thu cước (đơn hoàn thành) và chi hộ nâng/hạ
@@ -911,14 +931,15 @@
         ((r.order_id && x.order_id === r.order_id) || (x.vehicle_id === r.vehicle_id && x.date === r.date && U.num(x.amount) === U.num(r.amount))));
       return dup ? `Có thể trùng doanh thu: phiếu ${dup.code} (${U.date(dup.date)}, ${Store.label('vehicle', dup.vehicle_id)}, ${U.money(dup.amount)} đ, ${dup.type || ''}).\nVẫn lưu?` : '';
     }
-  };  function reviewModal(title, rows, img, done) {
+  };  function reviewModal(title, rows, img, done, x = {}) {
     overlay(`<div class="modal sm"><div class="m-h"><h3>${title}</h3><button class="btn ghost icon" data-close>${ic('x')}</button></div>
       <div class="m-b"><div class="dl">${rows.map(x => `<div>${x[0]}</div><div>${x[1] || '—'}</div>`).join('')}</div>
       ${img ? `<div style="margin-top:12px">${Store.img(img, 'data-zoom style="max-width:100%;border-radius:8px" alt="Chứng từ"')}</div>` : '<div class="muted" style="margin-top:10px">Không có ảnh chứng từ</div>'}
-      <div class="field" style="margin-top:14px"><label for="rr">Lý do (khi từ chối)</label><input id="rr"></div></div>
+      ${x.html || ''}<div class="field" style="margin-top:14px"><label for="rr">Lý do (khi từ chối)</label><input id="rr"></div></div>
       <div class="m-f"><button class="btn danger" id="rj">${ic('x')} Từ chối</button><button class="btn ok" id="ap">${ic('check')} Duyệt / Xác nhận</button></div></div>`,
       (layer, close) => {
-        $('#ap', layer).onclick = () => { close(); done(true); };
+        if (x.init) x.init(layer);
+        $('#ap', layer).onclick = () => { const p = x.read ? x.read(layer) : null; if (p === false) return; close(); done(true, p); };
         $('#rj', layer).onclick = () => { const why = $('#rr', layer).value.trim(); if (!why) { $('#rr', layer).focus(); $('#rr', layer).placeholder = 'Nhập lý do từ chối'; return; } close(); done(why); };
       });
   }
@@ -1057,7 +1078,7 @@
           <button class="kpi" data-go="#/m/cost_request?s=Chờ duyệt"><div class="top"><span class="ico">${ic('clock')}</span>Chờ duyệt chi</div><div class="v">${pend.length}</div><div class="s">${U.money(pend.reduce((a, r) => a + U.num(r.amount), 0))} đ · ${pendRev.length} doanh thu chờ xác nhận</div></button>
         </div>
         <div class="kpis">
-          <button class="kpi" data-go="#/m/chi_ho"><div class="top"><span class="ico">${ic('receipt')}</span>Chi hộ khách (nâng/hạ) ${R.label}</div><div class="v">${U.money(cur.chiho)}</div><div class="s">Không tính vào doanh thu / lãi</div></button>
+          <button class="kpi" data-go="#/m/chi_ho"><div class="top"><span class="ico">${ic('receipt')}</span>Chi hộ khách ${R.label}</div><div class="v">${U.money(cur.chiho)}</div><div class="s">Không tính vào doanh thu / lãi</div></button>
           <button class="kpi" data-go="#/p/receivable"><div class="top"><span class="ico">${ic('dollar')}</span>Cước khách còn nợ</div><div class="v">${U.money(remR)}</div><div class="s">Tất cả các tháng · gồm VAT</div></button>
           <button class="kpi" data-go="#/p/receivable"><div class="top"><span class="ico">${ic('dollar')}</span>Chi hộ khách còn nợ</div><div class="v">${U.money(remC)}</div><div class="s">Tất cả các tháng</div></button>
         </div>
@@ -1173,7 +1194,7 @@
     rptTrip(el) {
       rangePage(el, '_rt', 'Lãi lỗ theo chuyến', 'Doanh thu đã xác nhận gắn với chuyến (hoặc đơn hàng của chuyến) − nhiên liệu − đề nghị chi phí đã duyệt của chuyến. Chưa gồm chi phí cố định theo xe.', st => {
         const revs = Store.all('revenue').filter(r => r.status === 'Đã xác nhận');
-        const fuels = Store.all('route_fuel'); const reqs = Store.all('cost_request').filter(x => APPROVED.includes(x.status));
+        const fuels = Store.all('route_fuel'); const reqs = Store.all('cost_request').filter(x => APPROVED.includes(x.status) && !Store.isChiHo(x));
         const rows = Store.all('route').filter(r => r.status !== 'Hủy' && (r.pickup_date || '') >= st.from && (r.pickup_date || '') <= st.to).map(rt => {
           const ids = new Set(rt.order_ids || []);
           const rev = revs.filter(x => x.route_id === rt.id || (!x.route_id && x.order_id && ids.has(x.order_id))).reduce((s, x) => s + Store.revValue(x), 0);
@@ -1564,7 +1585,7 @@
       const items = Store.trash();
       el.innerHTML = head('Thùng rác', 'Bản ghi bị xoá được giữ ở đây và không tính vào báo cáo. "Xoá vĩnh viễn" không thể hoàn tác.') + `<div class="card" style="overflow:auto"><table class="grid"><thead><tr><th class="nosort">Module</th><th class="nosort">Bản ghi</th><th class="nosort">Xoá lúc</th><th class="nosort">Người xoá</th><th class="nosort"></th></tr></thead><tbody>
         ${items.map(({ col, rec }) => `<tr><td>${esc(M[col] ? M[col].title : col)}</td><td class="code">${esc(titleOf(rec) || rec.id)}</td><td>${U.date(rec._deleted)}</td><td>${esc(rec._deleted_by)}</td><td style="text-align:right"><button class="btn sm" data-r="${col}|${rec.id}">${ic('undo')} Khôi phục</button> <button class="btn sm danger" data-p="${col}|${rec.id}">Xoá vĩnh viễn</button></td></tr>`).join('') || `<tr><td colspan="5"><div class="empty">${ic('trash')}Thùng rác trống</div></td></tr>`}</tbody></table></div>`;
-      $$('[data-r]', el).forEach(a => a.onclick = () => { const [c, id] = a.dataset.r.split('|'); Store.restore(c, id); toast('Đã khôi phục'); PAGES.trash(el); refreshBell(); });
+      $$('[data-r]', el).forEach(a => a.onclick = () => { const [c, id] = a.dataset.r.split('|'); Store.restore(c, id); if (c === 'cost_request') AFTER_SAVE.cost_request(Store.get(c, id)); toast('Đã khôi phục'); PAGES.trash(el); refreshBell(); });
       $$('[data-p]', el).forEach(a => a.onclick = () => { const [c, id] = a.dataset.p.split('|'); if (confirm('Xoá vĩnh viễn bản ghi này? Không thể hoàn tác (trừ khi khôi phục từ bản sao lưu).')) { Store.purge(c, id); toast('Đã xoá vĩnh viễn'); PAGES.trash(el); } });
     }
   };

@@ -235,6 +235,7 @@
     for (const c of Object.keys(pre)) { const cs = await S.codes(c, pre[c], add[c].length); add[c].forEach((r, i) => { r.code = cs[i]; }); }
     const note = 'Nhập bảng tổng hợp ' + p.name;
     Object.keys(add).forEach(c => S.insertMany(c, add[c], user, note));
+    add.order.forEach(o => global.TMG_BK.mergeApp(S.get('order', o.id), user));
     res.created = Object.fromEntries(Object.entries(add).map(([c, a]) => [c, a.length]));
     return res;
   }
