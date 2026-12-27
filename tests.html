@@ -857,6 +857,12 @@
       [q1, q2].forEach(r => SA.remove('cost_request', r.id)); ['revenue', 'chi_ho', 'customer_payment', 'receipt_voucher', 'invoice', 'order'].forEach(k => SA.all(k).filter(r => r.customer_id === cu.id).forEach(r => SA.remove(k, r.id))); [['op_cost', oc], ['vehicle', v], ['vehicle', hv], ['customer', cu]].forEach(([k, r]) => SA.remove(k, r.id)); ok(!A.errors.length, A.errors.join('\n'));
     });
 
+    await t('Chống thất thoát: tự đặt số ngày nhắc thu cược', async () => {
+      login('admin'); const cu = SA.all('customer')[0], day = n => { const d = new Date(U.today() + 'T12:00:00'); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); }, c = SA.insert('chi_ho', { code: 'CH-CUOC', date: day(6), customer_id: cu.id, cont_no: 'CUOC1234567', kind: 'Cược cont', amount: 9000000 }), hit = () => (SA.audit().find(g => g.key === 'deposit') || { items: [] }).items.some(x => x.label === 'CUOC1234567');
+      const set = async v => { d3.querySelector('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(40); WA.location.hash = '#/p/settings'; await sleep(80); q3('#sf').elements.deposit_days.value = v; q3('#sf').requestSubmit(); await sleep(60); };
+      await set(''); eq(hit(), false, 'Mặc định 10 ngày'); await set('5'); eq(hit(), true, 'Đặt 5 ngày'); await set('6'); eq(hit(), false, 'Đúng 6 ngày thì chưa quá'); await set('0'); eq(hit(), true, 'Số 0'); await set(''); SA.remove('chi_ho', c.id); ok(!A.errors.length, A.errors.join('\n'));
+    });
+
     await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {
       WA.confirm = () => true; login('admin'); const cu = SA.all('customer')[0], cost0 = SA.finance({}).cost;
       const mk = (code, x) => SA.insert('cost_request', Object.assign({ code, date: U.today(), vehicle_id: drv.vehicle_id, driver_id: drv.id, amount: 111000, pay_method: 'Tài xế ứng trước', description: code, status: 'Chờ duyệt', item: 'Sửa xe', charge: 'Chi phí xe' }, x), 'Kế toán');
