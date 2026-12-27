@@ -593,16 +593,56 @@
 
   /* ---- Tính toán tài chính dùng chung cho Admin & App tài xế ---- */
   // basic: chỉ phiếu chi thực tế, không tính lương và dầu ước tính (App tài xế dùng: tài xế không xem lương trong chi phí xe)
+  const manualWages = () => new Set(Store.all('op_cost').filter(r => /lương/i.test(Store.label('cost_category', r.category_id))).flatMap(r => [...Array({ 'Quý': 3, 'Năm': 12 }[r.period] || 1)].map((_, i) => r.vehicle_id + '|' + (i ? U.addMonths(String(r.date).slice(0, 7), i) : String(r.date).slice(0, 7)))));
+  /* ---- Lương cơ bản của ngày chia cho các chuyến chạy xong ngày đó (cùng xe) ----
+     1 ngày 2 chuyến: mỗi chuyến gánh một nửa, tổng vẫn đúng 1 ngày lương. Khoá chuyến: 'r:<chuyến>' hoặc 'o:<đơn chưa có chuyến>' */
+  const dayOf = x => String(x.drop_date || x.pickup_date || '').slice(0, 10);
+  Store.unitOf = o => { const t = Store.tripOf(o.id); return t ? 'r:' + t.id : 'o:' + o.id; };
+  let dayMemo = null;
+  const dayData = () => {
+    const deps = ['order', 'route', 'driver', 'vehicle', 'salary', 'op_cost', 'cost_category'].map(c => Store.all(c)); if (dayMemo && dayMemo.today === U.today() && dayMemo.deps.every((x, i) => x === deps[i])) return dayMemo;
+    const units = new Map(), put = (v, d, k) => { const q = v + '|' + d; if (!units.has(q)) units.set(q, new Set()); units.get(q).add(k); };
+    deps[1].forEach(r => { if (r.status === 'Hoàn thành' && r.vehicle_id) put(r.vehicle_id, dayOf(r), 'r:' + r.id); }); deps[0].forEach(o => { if (o.status === 'Hoàn thành' && o.vehicle_id && !Store.tripOf(o.id)) put(o.vehicle_id, dayOf(o), 'o:' + o.id); });
+    return dayMemo = { deps, today: U.today(), units, manual: manualWages(), base: new Map() };
+  };
+  // [{ key, amount }] chia lương cơ bản của xe trong 1 ngày
+  Store.shareBase = function (vehicle, date, amount) { const l = [...(dayData().units.get(vehicle + '|' + date) || [])].sort(), each = Math.floor(amount / (l.length || 1)); return l.map((key, i) => ({ key, amount: i === 0 ? amount - each * (l.length - 1) : each })); };
+  Store.dayBase = function (vehicle, date) {
+    const M = dayData(), ym = date.slice(0, 7); if (!vehicle || !date || date > M.today || M.manual.has(vehicle + '|' + ym)) return 0;
+    const k = vehicle + '|' + ym; if (!M.base.has(k)) { const m = new Map(); Store.all('driver').forEach(d => { const v = d.vehicle_id || (Store.all('vehicle').find(x => x.driver_id === d.id) || {}).id; if (v === vehicle) Store.baseDays(d, ym).forEach(x => m.set(x.date, (m.get(x.date) || 0) + x.amount)); }); M.base.set(k, m); }
+    return M.base.get(k).get(date) || 0;
+  };
+  Store.dayTrips = o => { const x = Store.tripOf(o.id) || o; return (dayData().units.get(x.vehicle_id + '|' + dayOf(x)) || new Set()).size; };
+  // Phần lương cơ bản 1 đơn phải gánh
+  Store.orderBase = function (o) {
+    if (o.status !== 'Hoàn thành') return 0; const t = Store.tripOf(o.id), x = t || o, d = dayOf(x), s = Store.shareBase(x.vehicle_id, d, Store.dayBase(x.vehicle_id, d)).find(y => y.key === Store.unitOf(o)); return s ? Math.round(s.amount / ((t && t.order_ids || []).length || 1)) : 0;
+  };
+  /* Lãi lỗ theo chuyến: phân bổ ĐÚNG các dòng của Store.finance, nên tổng các chuyến + phần không gắn chuyến = lợi nhuận ở mọi báo cáo khác */
+  Store.tripFinance = function (opts) {
+    const f = Store.finance(opts), U1 = new Map(), other = new Map(), get = k => { if (!U1.has(k)) U1.set(k, { key: k, rev: 0, fuel: 0, trip: 0, base: 0, cost: 0 }); return U1.get(k); };
+    const keyOf = r => { const o = r.oid && Store.get('order', r.oid); if (o && !o._deleted) return Store.unitOf(o); const t = r.rid && Store.get('route', r.rid); return t && !t._deleted ? 'r:' + t.id : ''; };
+    const inR = d => (!opts.from || d >= opts.from) && (!opts.to || d <= opts.to), rest = (n, a) => other.set(n, (other.get(n) || 0) + a);
+    Store.all('route').forEach(r => { if (r.status !== 'Hủy' && inR(dayOf(r)) && (!opts.vehicle || r.vehicle_id === opts.vehicle)) get('r:' + r.id); });
+    Store.all('order').forEach(o => { if (o.status === 'Hoàn thành' && !Store.tripOf(o.id) && inR(dayOf(o)) && (!opts.vehicle || o.vehicle_id === opts.vehicle)) get('o:' + o.id); });
+    f.rows.forEach(r => {
+      if (r.kind === 'chiho') return;
+      if (r.cat === 'Lương cơ bản' && r.src === 'Lương tài xế') { const l = Store.shareBase(r.vehicle, r.date, r.amount); if (!l.length) rest('Lương cơ bản ngày không có chuyến', r.amount); l.forEach(x => { get(x.key).base += x.amount; }); return; }
+      const k = keyOf(r); if (!k) return rest(r.kind === 'rev' ? 'Doanh thu không gắn chuyến' : r.src === 'Lương tài xế' ? r.cat : r.src + ': ' + r.cat, r.kind === 'rev' ? -r.amount : r.amount);
+      const x = get(k); if (r.kind === 'rev') x.rev += r.amount; else if (r.src === 'Nhiên liệu') x.fuel += r.amount; else if (r.src === 'Lương tài xế') x.trip += r.amount; else x.cost += r.amount;
+    });
+    const list = [...U1.values()].map(x => { const id = x.key.slice(2), t = x.key[0] === 'r' ? Store.get('route', id) : null, os = (t ? t.order_ids || [] : [id]).map(i => Store.get('order', i)).filter(o => o && !o._deleted), z = t || os[0] || {}; return Object.assign(x, { rt: t, orders: os, date: dayOf(z), vehicle: z.vehicle_id, driver: z.driver_id, km: t ? U.num(t.km_actual) : 0, profit: x.rev - x.fuel - x.trip - x.base - x.cost }); }).sort((a, b) => b.date.localeCompare(a.date));
+    return { list, other: [...other.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount), revenue: f.revenue, cost: f.cost, profit: f.profit };
+  };
   Store.finance = function (opts) {
     const { from, to, vehicle, basic } = opts || {}; // from/to: YYYY-MM-DD
     const inRange = d => { const x = String(d || '').slice(0, 10); return (!from || x >= from) && (!to || x <= to); };
     const vOk = v => !vehicle || v === vehicle;
     const rows = [];
-    Store.all('revenue').forEach(r => { if (r.status !== 'Đã xác nhận' || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'rev', vehicle: r.vehicle_id, date: r.date, cat: r.type || 'Cước vận chuyển', amount: Store.revValue(r) }); });
+    Store.all('revenue').forEach(r => { if (r.status !== 'Đã xác nhận' || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'rev', vehicle: r.vehicle_id, date: r.date, cat: r.type || 'Cước vận chuyển', amount: Store.revValue(r), oid: r.order_id, rid: r.route_id }); });
     // Chi hộ khách (nâng/hạ, cược…): theo dõi riêng, KHÔNG tính vào doanh thu / chi phí / lãi
     Store.all('chi_ho').forEach(r => { if (!inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'chiho', vehicle: r.vehicle_id, date: r.date, cat: r.kind || 'Chi hộ', amount: U.num(r.amount) }); });
     // Không phải chi phí của xe: ứng lương (trừ lại ở bảng lương) và chi hộ khách (khách trả lại, tính qua chi_ho)
-    Store.all('cost_request').forEach(r => { if (Store.isSalaryAdvance(r) || Store.isChiHo(r) || !['Đã duyệt', 'Đã chi'].includes(r.status) || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Đề nghị chi phí', vehicle: r.vehicle_id, date: r.date, cat: Store.costName(r) || 'Khác', amount: U.num(r.amount) }); });
+    Store.all('cost_request').forEach(r => { if (Store.isSalaryAdvance(r) || Store.isChiHo(r) || !['Đã duyệt', 'Đã chi'].includes(r.status) || !inRange(r.date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Đề nghị chi phí', vehicle: r.vehicle_id, date: r.date, cat: Store.costName(r) || 'Khác', amount: U.num(r.amount), oid: r.order_id, rid: r.route_id }); });
     // Chi phí vận hành kỳ Quý / Năm: chia đều 3 / 12 tháng kể từ tháng hạch toán (phần lẻ dồn vào tháng cuối)
     Store.all('op_cost').forEach(r => {
       if (!vOk(r.vehicle_id)) return;
@@ -618,9 +658,9 @@
     // tháng xe chưa ước tính chuyến nào thì lấy theo phiếu đổ. Chênh lệch ước tính / thực đổ xem ở Theo dõi dầu.
     const vm = (v, d) => v + '|' + String(d || '').slice(0, 7), done = o => o.status === 'Hoàn thành' && o.vehicle_id && vOk(o.vehicle_id), dOf = o => String(o.drop_date || o.pickup_date || '').slice(0, 10);
     const estOn = !basic && (Store.settings().fuel_basis || 'Ước tính theo chuyến') !== 'Theo phiếu đổ dầu', estM = new Set();
-    if (estOn) Store.all('order').filter(done).forEach(o => { const f = Store.orderFuel(o); if (!f) return; estM.add(vm(o.vehicle_id, dOf(o))); if (inRange(dOf(o))) rows.push({ kind: 'cost', src: 'Nhiên liệu', vehicle: o.vehicle_id, date: dOf(o), cat: 'Dầu ước tính theo chuyến', ref: Store.orderName(o), amount: f.money }); });
-    if (!basic) Store.wageRows({ from, to, vehicle }, new Set(Store.all('op_cost').filter(r => /lương/i.test(Store.label('cost_category', r.category_id))).flatMap(r => [...Array({ 'Quý': 3, 'Năm': 12 }[r.period] || 1)].map((_, i) => vm(r.vehicle_id, i ? U.addMonths(String(r.date).slice(0, 7), i) : r.date))))).forEach(r => rows.push(r));
-    Store.all('route_fuel').forEach(r => { if (!inRange(r.date) || !vOk(r.vehicle_id) || (estM.has(vm(r.vehicle_id, r.date)) && Store.isDiesel(r))) return; rows.push({ kind: 'cost', src: 'Nhiên liệu', vehicle: r.vehicle_id, date: r.date, cat: 'Nhiên liệu', amount: U.num(r.total) }); });
+    if (estOn) Store.all('order').filter(done).forEach(o => { const f = Store.orderFuel(o); if (!f) return; estM.add(vm(o.vehicle_id, dOf(o))); if (inRange(dOf(o))) rows.push({ kind: 'cost', src: 'Nhiên liệu', vehicle: o.vehicle_id, date: dOf(o), cat: 'Dầu ước tính theo chuyến', ref: Store.orderName(o), amount: f.money, oid: o.id }); });
+    if (!basic) Store.wageRows({ from, to, vehicle }, manualWages()).forEach(r => rows.push(r));
+    Store.all('route_fuel').forEach(r => { if (!inRange(r.date) || !vOk(r.vehicle_id) || (estM.has(vm(r.vehicle_id, r.date)) && Store.isDiesel(r))) return; rows.push({ kind: 'cost', src: 'Nhiên liệu', vehicle: r.vehicle_id, date: r.date, cat: 'Nhiên liệu', amount: U.num(r.total), rid: r.route_id }); });
     Store.all('repair_ticket').forEach(r => { if (r.approved !== 'Có' || !inRange(r.start_date) || !vOk(r.vehicle_id)) return; rows.push({ kind: 'cost', src: 'Sửa chữa', vehicle: r.vehicle_id, date: r.start_date, cat: 'Sửa chữa, bảo dưỡng', amount: U.num(r.total) }); });
     const revenue = rows.filter(r => r.kind === 'rev').reduce((s, r) => s + r.amount, 0);
     const cost = rows.filter(r => r.kind === 'cost').reduce((s, r) => s + r.amount, 0);
@@ -739,23 +779,49 @@
     const l = Math.round(km * norm / 10) / 10, p = l ? U.num(o.fuel_price) || Store.fuelPrice(o.vehicle_id, o.drop_date || o.pickup_date) : 0;
     return l && p ? { l, money: Math.round(l * p), auto: true } : null;
   };
-  /* Lương tài xế trong báo cáo: lương chuyến cộng vào ngày / xe của chuyến; lương cố định chia theo NGÀY (lương tháng ÷ số ngày của tháng), chỉ tính tới hôm nay.
-     Tháng đã có bảng lương thì lấy số trên bảng lương. Xe-tháng đã nhập "Lương" ở Chi phí vận hành (manual) thì dùng số đó, không cộng thêm. */
+  /* ---- Lương cơ bản theo ngày công ----
+     1 ngày = lương tháng ÷ 26. Chỉ tính thứ 2 → thứ 7; chủ nhật không tính (có làm thì cộng ở "Cộng lương / thưởng").
+     Tháng làm đủ thì tổng đúng bằng lương tháng: tháng 27 ngày thường không vượt, tháng 24-25 ngày thường thì ngày công cuối bù cho đủ. */
+  Store.WORK_DAYS = 26;
+  Store.dayWage = d => U.num((d || {}).base_salary) / Store.WORK_DAYS;
+  const isSunday = d => new Date(d + 'T12:00:00').getDay() === 0;
+  // Danh sách { date, amount } các ngày công của tài xế trong tháng, tới ngày `upto` (mặc định cả tháng)
+  Store.baseDays = function (d, ym, upto, whole) {
+    const slip = Store.all('salary').find(s => s.driver_id === d.id && s.month === ym && s.status !== 'Đã hủy'), base = slip ? U.num(slip.base) + U.num(slip.allowance) : U.num(d.base_salary);
+    // Chưa điền ngày bắt đầu: tính từ ngày tạo hồ sơ; tháng đã lập bảng lương (hoặc đang lập: whole) thì tính cả tháng
+    const start = String(d.salary_from || (slip || whole ? ym + '-01' : d.created_at) || '').slice(0, 10); if (!start || !base || (d.active === 'Không' && !d.salary_to)) return [];
+    const end = U.monthEnd(ym), a = start > ym + '-01' ? start : ym + '-01', b = d.salary_to && d.salary_to < end ? d.salary_to : end, days = [];
+    for (let k = +a.slice(8); a <= b && k <= +b.slice(8); k++) { const x = ym + '-' + String(k).padStart(2, '0'); if (!isSunday(x)) days.push(x); }
+    const full = a === ym + '-01' && b === end; let sum = 0;
+    // có bảng lương: chia đúng số trên bảng lương; chưa có: lương tháng ÷ 26 mỗi ngày
+    return days.map((date, n) => { const cum = ((full || slip) && n === days.length - 1) || n + 1 >= Store.WORK_DAYS ? base : Math.min(base, Math.round(base / Store.WORK_DAYS) * (n + 1)), amount = cum - sum; sum = cum; return { date, amount }; }).filter(x => !upto || x.date <= upto);
+  };
+  // Cộng lương / thưởng / trừ lương: số có dấu
+  Store.EXTRA_KINDS = ['Làm chủ nhật / ngày lễ', 'Thưởng', 'Phụ cấp', 'Nghỉ không lương', 'Phạt / trừ khác'];
+  Store.extraByDay = r => ['Làm chủ nhật / ngày lễ', 'Nghỉ không lương'].includes(r.kind);
+  Store.extraSigned = r => (['Nghỉ không lương', 'Phạt / trừ khác'].includes(r.kind) ? -1 : 1) * U.num(r.amount);
+  Store.monthExtra = (driverId, ym) => Store.all('salary_extra').filter(r => r.driver_id === driverId && U.month(r.date) === ym).reduce((s, r) => s + Store.extraSigned(r), 0);
+  // Chủ nhật có chạy chuyến mà chưa cộng ngày công
+  Store.sundayTrips = function (ym) {
+    const out = new Map(); Store.all('route').filter(r => r.status === 'Hoàn thành' && r.driver_id).forEach(r => { const d = String(r.drop_date || r.pickup_date || '').slice(0, 10); if (d.slice(0, 7) !== ym || !isSunday(d)) return; const k = r.driver_id + '|' + d; if (!Store.all('salary_extra').some(x => x.driver_id === r.driver_id && x.date === d && x.kind === Store.EXTRA_KINDS[0])) out.set(k, { driver_id: r.driver_id, date: d, trips: (out.get(k) || { trips: 0 }).trips + 1 }); });
+    return [...out.values()].sort((a, b) => a.date.localeCompare(b.date));
+  };
+  /* Lương tài xế trong báo cáo: lương cơ bản mỗi ngày công trừ 1 LẦN (chạy mấy chuyến cũng vậy, không chạy vẫn trừ), lương chuyến trừ theo từng chuyến,
+     cộng lương / thưởng theo ngày ghi. Chỉ tính tới hôm nay. Xe-tháng đã nhập "Lương" ở Chi phí vận hành (manual) thì dùng số đó, không cộng thêm. */
   Store.wageRows = function (opts, manual) {
     const { from, to, vehicle } = opts, rows = [], skip = (v, d) => manual.has(v + '|' + String(d).slice(0, 7)), dOf = o => String(o.drop_date || o.pickup_date || '').slice(0, 10);
-    const add = (v, d, cat, amount, ref) => { if (amount > 0 && (!vehicle || v === vehicle) && !skip(v, d)) rows.push({ kind: 'cost', src: 'Lương tài xế', vehicle: v, date: d, cat, amount, ref }); };
+    const add = (v, d, cat, amount, ref, oid) => { if (amount && (!vehicle || v === vehicle) && !skip(v, d)) rows.push({ kind: 'cost', src: 'Lương tài xế', vehicle: v, date: d, cat, amount, ref, oid }); };
     const ins = d => (!from || d >= from) && (!to || d <= to), today = U.today(), paid = {};
-    Store.all('order').forEach(o => { if (o.status !== 'Hoàn thành' || !U.num(o.trip_wage)) return; const d = dOf(o), k = o.driver_id + '|' + d.slice(0, 7); paid[k] = (paid[k] || 0) + U.num(o.trip_wage); if (ins(d)) add(o.vehicle_id, d, 'Lương chuyến', U.num(o.trip_wage), Store.orderName(o)); });
-    const slips = new Map(); Store.all('salary').forEach(s => { if (s.status !== 'Đã hủy') slips.set(s.driver_id + '|' + s.month, s); });
+    Store.all('order').forEach(o => { if (o.status !== 'Hoàn thành' || !U.num(o.trip_wage)) return; const d = dOf(o), k = o.driver_id + '|' + d.slice(0, 7); paid[k] = (paid[k] || 0) + U.num(o.trip_wage); if (ins(d)) add(o.vehicle_id, d, 'Lương chuyến', U.num(o.trip_wage), Store.orderName(o), o.id); });
     Store.all('driver').forEach(d => {
-      const v = d.vehicle_id || (Store.all('vehicle').find(x => x.driver_id === d.id) || {}).id || '', start = String(d.salary_from || d.created_at || '').slice(0, 10); if (!start || (d.active === 'Không' && !d.salary_to)) return;
+      const v = d.vehicle_id || (Store.all('vehicle').find(x => x.driver_id === d.id) || {}).id || ''; if (vehicle && v !== vehicle) return;
+      Store.all('salary_extra').filter(r => r.driver_id === d.id && ins(r.date)).forEach(r => add(v, r.date, 'Cộng lương / thưởng', Store.extraSigned(r), [r.kind, r.note].filter(Boolean).join(': ')));
+      const start = String(d.salary_from || d.created_at || '').slice(0, 10); if (!start) return;
       const a = from && from > start ? from : start, b = [today, d.salary_to, to].filter(Boolean).sort()[0]; if (a > b) return;
       for (let ym = a.slice(0, 7); ym <= b.slice(0, 7); ym = U.addMonths(ym, 1)) {
-        const end = U.monthEnd(ym), dim = +end.slice(8), s = slips.get(d.id + '|' + ym), base = s ? U.num(s.base) + U.num(s.allowance) : U.num(d.base_salary);
-        const d1 = ym === a.slice(0, 7) ? +a.slice(8) : 1, d2 = ym === b.slice(0, 7) ? +b.slice(8) : dim, last = ym + '-' + String(d2).padStart(2, '0');
-        add(v, last, 'Lương cố định', Math.round(base * d2 / dim) - Math.round(base * (d1 - 1) / dim), `${d.name}: ${d2 - d1 + 1} ngày`);
+        Store.baseDays(d, ym, today).filter(x => ins(x.date)).forEach(x => add(v, x.date, 'Lương cơ bản', x.amount, d.name));
         // Bảng lương có lương chuyến cao hơn số ghi trên đơn (tính theo định mức tuyến): cộng phần chênh vào cuối kỳ
-        if (s && d2 === (ym === today.slice(0, 7) ? +today.slice(8) : dim)) add(v, last, 'Lương chuyến', U.num(s.trip_salary) - (paid[d.id + '|' + ym] || 0), `${d.name}: theo bảng lương ${s.code || ''}`);
+        const s = Store.all('salary').find(s => s.driver_id === d.id && s.month === ym && s.status !== 'Đã hủy'), last = U.monthEnd(ym) < today ? U.monthEnd(ym) : today, more = s ? U.num(s.trip_salary) - (paid[d.id + '|' + ym] || 0) : 0; if (more > 0 && ins(last)) add(v, last, 'Lương chuyến', more, `${d.name}: theo bảng lương ${s.code || ''}`);
       }
     });
     return rows;
@@ -791,8 +857,8 @@
     const sum = f => rows.filter(f).reduce((s, x) => s + x.amount, 0), fills = t ? fuelMemo.byRoute.get(t.id) || [] : [];
     const ef = Store.orderFuel(o), fuel = ef ? ef.money : Math.round(fills.reduce((s, r) => s + U.num(r.total), 0) / n), fuelSrc = ef ? (ef.auto ? `Tự tính theo định mức: ${ef.l} lít` : `Dầu tính cho chuyến ${ef.l} lít`) : fuel ? 'Dầu đổ trong chuyến' : '';
     const base = U.num(o.freight) + U.num(o.anchor_fee) + U.num(o.storage_fee) + U.num(o.extra_fee), rev = Store.revBasis() === 'Trước VAT' ? base : base + Math.round(base * (global.TMG_vatRate ? global.TMG_vatRate(o.vat || '8%') : 0));
-    const wage = U.num(o.trip_wage), cost = sum(x => !x.chiho && x.ok), total = cost + fuel + wage;
-    return { rows, cost, wait: sum(x => !x.ok), fuel, fuelSrc, wage, rev, total, profit: rev - total };
+    const wage = U.num(o.trip_wage), cost = sum(x => !x.chiho && x.ok), base1 = Store.orderBase(o), total = cost + fuel + wage + base1;
+    return { rows, cost, base: base1, wait: sum(x => !x.ok), fuel, fuelSrc, wage, rev, total, profit: rev - total };
   };
   Store.DEL_WAIT = 'Chờ duyệt xoá';
   // Khoản chi có sẵn trên App tài xế; charge = tính vào đâu (văn phòng đổi được khi duyệt)
@@ -812,10 +878,11 @@
     const s = Store.get('salary', salaryId); if (!s || s._deleted || s.status === 'Đã hủy') return s;
     if (isNew || ['Tạo mới', 'Gửi tài xế'].includes(s.status)) Store.openSalaryAdvances(s.driver_id, s.month).forEach(r => Store.update('cost_request', r.id, { salary_id: s.id }));
     const sum = Store.all('cost_request').filter(r => r.salary_id === s.id && r.status === 'Đã chi').reduce((a, r) => a + U.num(r.amount), 0);
-    if (sum === U.num(s.app_advance)) return s;
-    return Store.update('salary', s.id, { app_advance: sum, total: Store.salaryTotal(Object.assign({}, s, { app_advance: sum })) });
+    const extra = isNew || ['Tạo mới', 'Gửi tài xế'].includes(s.status) ? Store.monthExtra(s.driver_id, s.month) : U.num(s.extra);
+    if (sum === U.num(s.app_advance) && extra === U.num(s.extra)) return s;
+    return Store.update('salary', s.id, { app_advance: sum, extra, total: Store.salaryTotal(Object.assign({}, s, { app_advance: sum, extra })) });
   };
-  Store.salaryTotal = r => U.num(r.base) + U.num(r.trip_salary) + U.num(r.allowance) - U.num(r.deduct) - U.num(r.app_advance);
+  Store.salaryTotal = r => U.num(r.base) + U.num(r.trip_salary) + U.num(r.allowance) + U.num(r.extra) - U.num(r.deduct) - U.num(r.app_advance);
 
   // Các phiếu tạm ứng còn hiệu lực của tài xế, cũ nhất trước
   Store.openAdvances = function (driverId) {

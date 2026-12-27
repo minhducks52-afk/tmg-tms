@@ -235,10 +235,10 @@
   // Lương tạm tính tháng này: hiện tới khi văn phòng gửi bảng lương chính thức của tháng
   function wageCard(d) {
     const ym = U.today().slice(0, 7); if (mySalary().some(s => s.month === ym)) return '';
-    const ws = myWages().filter(w => wageDone(w).slice(0, 7) === ym), trip = ws.reduce((s, w) => s + U.num(w.amount), 0), base = U.num(d.base_salary), adv = Store.openSalaryAdvances(d.id, ym).reduce((s, r) => s + U.num(r.amount), 0);
-    if (!base && !trip && !adv) return '';
+    const ws = myWages().filter(w => wageDone(w).slice(0, 7) === ym), trip = ws.reduce((s, w) => s + U.num(w.amount), 0), days = Store.baseDays(d, ym, U.today()), base = days.reduce((s, x) => s + x.amount, 0), ex = Store.monthExtra(d.id, ym), adv = Store.openSalaryAdvances(d.id, ym).reduce((s, r) => s + U.num(r.amount), 0);
+    if (!base && !trip && !adv && !ex) return '';
     const row = (l, v) => `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
-    return `<div class="sec"><h2>Lương tháng ${ym.slice(5)} (tạm tính)</h2></div><div class="card">${row('Lương cố định', U.money(base) + ' đ')}${row(`Lương chuyến (${ws.length} chuyến xong)`, U.money(trip) + ' đ')}${adv ? row('Đã ứng', '-' + U.money(adv) + ' đ') : ''}${row('Tạm tính', U.money(base + trip - adv) + ' đ')}<div class="m">Số chính thức theo bảng lương văn phòng gửi.</div></div>`;
+    return `<div class="sec"><h2>Lương tháng ${ym.slice(5)} (tạm tính)</h2></div><div class="card">${row(`Lương cơ bản (${days.length} ngày công)`, U.money(base) + ' đ')}${row(`Lương chuyến (${ws.length} chuyến xong)`, U.money(trip) + ' đ')}${ex ? row('Cộng lương / thưởng', U.money(ex) + ' đ') : ''}${adv ? row('Đã ứng', '-' + U.money(adv) + ' đ') : ''}${row('Tạm tính', U.money(base + trip + ex - adv) + ' đ')}<div class="m">Số chính thức theo bảng lương văn phòng gửi.</div></div>`;
   }
   const VIEWS = {
     home(el) {
@@ -290,7 +290,7 @@
         <div class="card"><div class="t"><span>Tạm ứng chuyến chưa quyết toán</span><b class="amt">${U.money(unset)} đ</b></div></div>
         <div class="sec"><h2>Xe ${esc(v.plate)}</h2></div><div class="card">${row('Chủng loại', esc(Store.label('vehicle_group', v.group_id)))}${row('Số km', U.money(v.odometer))}${row('Hạn đăng kiểm', U.date(v.inspection_exp))}${row('Hạn bảo hiểm', U.date(v.insurance_exp))}${row('Định mức dầu', v.fuel_norm ? v.fuel_norm + ' L/100km' : '')}</div>
         ${wageCard(d)}
-        <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${[['Lương cơ bản', s.base], ['Lương chuyến', s.trip_salary], ['Phụ cấp', s.allowance], ['Khấu trừ / tạm ứng', U.num(s.deduct) ? -U.num(s.deduct) : 0], ['Ứng lương qua App', U.num(s.app_advance) ? -U.num(s.app_advance) : 0]].filter(x => U.num(x[1])).map(([l, n]) => row(l, U.money(n))).join('')}${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
+        <div class="sec"><h2>Bảng lương</h2></div>${sal.map(s => `<div class="card"><div class="t"><span>Tháng ${esc(s.month)}</span><div style="text-align:right"><b class="amt">${U.money(s.total)}</b><br>${chip(s.status)}</div></div>${[['Lương cơ bản', s.base], ['Lương chuyến', s.trip_salary], ['Phụ cấp', s.allowance], ['Cộng lương / thưởng', s.extra], ['Khấu trừ / tạm ứng', U.num(s.deduct) ? -U.num(s.deduct) : 0], ['Ứng lương qua App', U.num(s.app_advance) ? -U.num(s.app_advance) : 0]].filter(x => U.num(x[1])).map(([l, n]) => row(l, U.money(n))).join('')}${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}${s.status === 'Gửi tài xế' ? `<div class="acts"><button class="btn sm ok" data-sal="${s.id}">Xác nhận lương</button></div>` : ''}</div>`).join('') || '<div class="empty">Chưa có bảng lương</div>'}
         <div class="sec"><h2>Giao diện</h2></div><div class="tabs" id="thm">${[['auto', 'Theo điện thoại'], ['light', 'Sáng'], ['dark', 'Tối']].map(([k, l]) => `<button data-th="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         <div style="margin:16px 14px"><button class="btn ghost" id="pin">Đổi mã PIN</button></div>`;
       $$('[data-th]', el).forEach(b => b.onclick = () => { localStorage.setItem(THEME_KEY, b.dataset.th); applyTheme(); VIEWS.me(el); });

@@ -66,7 +66,7 @@ create or replace function public.tmg_driver_can_read(p_col text, p_id text, p_d
     when p_col = 'vehicle' then p_id = any(public.tmg_my_vehicles())
     when p_col = 'driver' then p_id = public.tmg_driver()
     -- lương / ứng lương: chỉ đúng tài xế đó đọc được, kể cả khi hai người chạy chung một xe
-    when p_col = 'wage_lite' then (p_data->>'driver_id') = public.tmg_driver()
+    when p_col in ('wage_lite', 'salary_extra') then (p_data->>'driver_id') = public.tmg_driver()
     when p_col = 'cost_request' and (p_data->>'pay_method') = 'Ứng lương (trừ vào lương)' then (p_data->>'driver_id') = public.tmg_driver()
     -- không gồm op_cost (chi phí vận hành: có lương tài xế, khấu hao, lãi vay của công ty)
     when p_col in ('route', 'order_lite', 'cost_request', 'route_fuel', 'incident', 'repair_ticket') then (p_data->>'vehicle_id') = any(public.tmg_my_vehicles())
@@ -130,7 +130,7 @@ begin
     raise exception 'Không được ghi trực tiếp mục này';
   end if;
   if r is null then raise exception 'Tài khoản chưa được cấp quyền'; end if;
-  if new.col in ('salary', 'advance_salary') and r = 'dispatcher' then raise exception 'Chỉ Kế toán / Quản trị viên được nhập lương'; end if;
+  if new.col in ('salary', 'advance_salary', 'salary_extra') and r = 'dispatcher' then raise exception 'Chỉ Kế toán / Quản trị viên được nhập lương'; end if;
   -- Ứng dụng ghi kiểu upsert nên bước INSERT cũng chạy với bản ghi ĐÃ CÓ => phải tự tìm bản cũ để so sánh
   if tg_op = 'UPDATE' then od := old.data;
   else select data into od from public.tmg_records where col = new.col and id = new.id; end if;
@@ -287,7 +287,7 @@ revoke all on function public._tmg_new_auth_user(text, text) from public, anon, 
 
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 6,
+    'ok', true, 'version', 7,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email, 'can_price', public.tmg_can_price())
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()

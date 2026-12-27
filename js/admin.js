@@ -57,7 +57,7 @@
   const canWage = canPrice;
   const PRICE_FIELDS = ['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue'];
   const needPrice = (el, title) => { if (canPrice()) return false; el.innerHTML = head(title) + '<div class="card"><div class="card-b muted">Trang này có nhập giá cước: chỉ Kế toán, Quản trị viên hoặc người được cấp quyền mới dùng được. Muốn tạo đơn không cần giá cước, dùng "Tạo đơn nhanh" ở Đơn hàng &amp; chuyến xe.</div></div>'; return true; };
-  const isRO = mod => mod.readonlyModule || (mod.key === 'revenue' && !canPrice()) || (['salary', 'advance_salary'].includes(mod.key) && !canApprove());
+  const isRO = mod => mod.readonlyModule || (mod.key === 'revenue' && !canPrice()) || (['salary', 'advance_salary', 'salary_extra'].includes(mod.key) && !canApprove());
   function isFinal() { const s = session(); if (!s) return false; if (CLOUD) return s.role === 'admin'; const r = myRole(); return !!r && (r.final_approve ? r.final_approve === 'Có' : /quản trị/i.test(r.name || '')); }
   const APPROVED = ['Đã duyệt', 'Đã chi'];
   const BADGE = {
@@ -511,10 +511,10 @@
     const item = x => line(`<a href="#/m/cost_request?id=${x.r.id}">${esc(x.name)}</a>`, [U.date(x.r.date), esc(x.r.code), x.r.inv_no ? 'HĐ ' + esc(x.r.inv_no) : '', x.shared ? 'chia đều các đơn chung chuyến' : ''].filter(Boolean).join(' · '), x.amount, (x.r.image ? Store.img(x.r.image, 'data-zoom alt="Chứng từ" style="width:32px;height:32px;object-fit:cover;border-radius:6px"') + ' ' : '') + chip(x.r.status));
     const own = b.rows.filter(x => !x.chiho), ch = b.rows.filter(x => x.chiho), head = t => `<tr><td colspan="3" style="background:var(--surface-2)"><b>${t}</b></td></tr>`, sum = (l, v, c = '') => `<tr><td colspan="2"><b>${l}</b></td><td ${st}><b class="${c}">${m(v)}</b></td></tr>`;
     return `<div class="sec-t">Chi phí chuyến và lời lỗ (nội bộ)</div><table class="grid" id="costBox" style="width:100%"><tbody>
-      ${head('Chi phí xe')}${own.map(item).join('')}${b.fuel ? line('Tiền dầu', esc(b.fuelSrc), b.fuel) : `<tr><td colspan="3" class="muted">Chưa tính dầu cho chuyến</td></tr>`}${canWage() && b.wage ? line('Lương chuyến tài xế', esc(Store.label('driver', o.driver_id)), b.wage) : ''}
+      ${head('Chi phí xe')}${own.map(item).join('')}${b.fuel ? line('Tiền dầu', esc(b.fuelSrc), b.fuel) : `<tr><td colspan="3" class="muted">Chưa tính dầu cho chuyến</td></tr>`}${canWage() && b.wage ? line('Lương chuyến tài xế', esc(Store.label('driver', o.driver_id)), b.wage) : ''}${canWage() && b.base ? line('Lương cơ bản của ngày', (n => n > 1 ? `Ngày này xe chạy ${n} chuyến, chia đều` : 'Lương tháng ÷ 26')(Store.dayTrips(o)), b.base) : ''}
       ${canWage() ? sum('Tổng chi phí', b.total) + (b.rev ? sum(`Cước (${Store.revBasis() === 'Trước VAT' ? 'trước VAT' : 'gồm VAT'})`, b.rev) + sum(b.profit >= 0 ? 'Lời' : 'Lỗ', b.profit, b.profit >= 0 ? 'pos' : 'neg') : '<tr><td colspan="3" class="muted">Chưa nhập cước nên chưa tính được lời lỗ</td></tr>') : ''}
       ${ch.length ? head('Chi hộ khách (khách trả lại, không tính lời lỗ)') + ch.map(item).join('') : ''}</tbody></table>
-      ${b.wait ? `<div class="hint" style="margin-top:6px">Còn ${m(b.wait)} đ chờ duyệt, chưa tính vào tổng.</div>` : ''}<div class="hint" style="margin-top:6px">Chưa gồm chi phí cố định của xe (khấu hao, bảo hiểm, lương cố định…).</div>`;
+      ${b.wait ? `<div class="hint" style="margin-top:6px">Còn ${m(b.wait)} đ chờ duyệt, chưa tính vào tổng.</div>` : ''}<div class="hint" style="margin-top:6px">Chưa gồm chi phí cố định của xe (khấu hao, bảo hiểm…); xem ở Lãi lỗ theo đầu xe.</div>`;
   }
   // Gửi khách: chỉ cước, phát sinh, chi hộ
   function custBox(o) {
@@ -579,6 +579,14 @@
         close(); toast(no ? 'Đã ghi hoá đơn ' + no : 'Đã bỏ số hoá đơn'); after();
       };
     });
+  }
+  // Lời lỗ từng ngày của 1 xe: lương cơ bản trừ 1 lần mỗi ngày công, lương chuyến và dầu theo từng chuyến
+  function dayTable(f, vid, st) {
+    const D = new Map(), get = d => D.get(d) || D.set(d, { d, n: 0, rev: 0, fuel: 0, base: 0, trip: 0, oth: 0 }).get(d);
+    f.rows.forEach(r => { const x = get(String(r.date).slice(0, 10)), a = r.amount; if (r.kind === 'rev') { x.rev += a; } else if (r.kind === 'cost') { if (r.cat === 'Lương cơ bản') x.base += a; else if (r.src === 'Lương tài xế' && r.cat === 'Lương chuyến') x.trip += a; else if (r.src === 'Nhiên liệu') x.fuel += a; else x.oth += a; } });
+    Store.all('order').forEach(o => { const d = String(o.drop_date || o.pickup_date || '').slice(0, 10); if (o.vehicle_id === vid && o.status === 'Hoàn thành' && d >= st.from && d <= st.to) get(d).n++; });
+    const l = [...D.values()].filter(x => x.n || x.rev || x.fuel || x.base || x.trip || x.oth).sort((a, b) => b.d.localeCompare(a.d)), c = x => `<td class="num">${x ? U.money(x) : '—'}</td>`, T = k => l.reduce((s, x) => s + x[k], 0), P = x => x.rev - x.fuel - x.base - x.trip - x.oth, dow = d => ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][new Date(d + 'T12:00:00').getDay()];
+    return `<div class="card"><div class="card-h"><h3>Lời lỗ theo từng ngày</h3></div><div class="card-b" style="max-height:480px;overflow:auto"><table class="grid" id="dayT"><thead><tr><th class="nosort">Ngày</th>${['Chuyến', 'Doanh thu', 'Tiền dầu', 'Lương cơ bản', 'Lương chuyến', 'Chi phí khác', 'Lời / lỗ'].map(h => `<th class="num nosort">${h}</th>`).join('')}</tr></thead><tbody>${l.map(x => `<tr><td><b>${dow(x.d)}</b> ${U.date(x.d)}</td>${c(x.n)}${c(x.rev)}${c(x.fuel)}${c(x.base)}${c(x.trip)}${c(x.oth)}<td class="num"><b class="${P(x) >= 0 ? 'pos' : 'neg'}">${U.money(P(x))}</b></td></tr>`).join('')}</tbody><tfoot><tr><td>Tổng</td>${['n', 'rev', 'fuel', 'base', 'trip', 'oth'].map(k => `<td class="num">${U.money(T(k))}</td>`).join('')}<td class="num">${U.money(l.reduce((s, x) => s + P(x), 0))}</td></tr></tfoot></table></div></div>`;
   }
   function openDetail(mod, id, after) {
     const r = Store.get(mod.key, id); if (!r) return;
@@ -998,7 +1006,7 @@
           <div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">${ic('check')} Lưu</button></div></form>`, (layer, close) => {
           const form = $('#fr', layer), g = k => form.elements[k] ? U.num(form.elements[k].value) : 0, base = () => F.reduce((s, [k]) => s + g(k), 0);
           const read = () => { const p = { vat: form.elements.vat.value }; F.forEach(([k]) => { p[k] = g(k); }); if (canWage()) p.trip_wage = g('trip_wage') || ''; return p; };
-          const calc = () => { const x = base(), t = x + Math.round(x * TMG_vatRate(form.elements.vat.value)), cost = b.cost + b.fuel + g('trip_wage'), p = (Store.revBasis() === 'Trước VAT' ? x : t) - cost, e = $('#frP', layer); $('#frT', layer).textContent = U.money(t) + ' đ'; $('#frK', layer).textContent = U.money(t + ch.total) + ' đ'; $('#frC', layer).textContent = U.money(cost) + ' đ'; e.textContent = x ? U.money(p) + ' đ' : 'Chưa nhập cước'; e.className = !x ? '' : p >= 0 ? 'pos' : 'neg'; };
+          const calc = () => { const x = base(), t = x + Math.round(x * TMG_vatRate(form.elements.vat.value)), cost = b.cost + b.fuel + b.base + g('trip_wage'), p = (Store.revBasis() === 'Trước VAT' ? x : t) - cost, e = $('#frP', layer); $('#frT', layer).textContent = U.money(t) + ' đ'; $('#frK', layer).textContent = U.money(t + ch.total) + ' đ'; $('#frC', layer).textContent = U.money(cost) + ' đ'; e.textContent = x ? U.money(p) + ' đ' : 'Chưa nhập cước'; e.className = !x ? '' : p >= 0 ? 'pos' : 'neg'; };
           form.oninput = e => { if (e.target.dataset.money !== undefined) e.target.value = e.target.value === '' ? '' : U.money(U.num(e.target.value)); calc(); }; calc();
           // Duyệt tại chỗ rồi quay lại đây, giữ nguyên số đang nhập dở
           $$('[data-ap]', layer).forEach(x => x.onclick = () => { const p = read(); close(); ROW_ACTIONS.approveCost.run(Store.get('cost_request', x.dataset.ap), () => ROW_ACTIONS.setFreight.run(Store.get('order', r.id), draw, p)); });
@@ -1087,6 +1095,17 @@
     return x ? x.id : Store.insert('location', { code: Store.nextCode('location', 'DD'), name, type: 'Khác' }).id;
   };
   const HEADER_ACTIONS = {
+    // Chủ nhật có chạy: gợi ý cộng 1 ngày công
+    sundayWork: {
+      get btn() { const ym = U.today().slice(0, 7), n = canApprove() ? Store.sundayTrips(ym).length + Store.sundayTrips(U.addMonths(ym, -1)).length : 0; return n ? `<button class="btn" id="ha_sundayWork">${ic('alert')} Chủ nhật có chạy, chưa cộng công (${n})</button>` : ''; },
+      run(draw) {
+        const ym = U.today().slice(0, 7), list = Store.sundayTrips(U.addMonths(ym, -1)).concat(Store.sundayTrips(ym)), pay = x => Math.round(Store.dayWage(Store.get('driver', x.driver_id)));
+        overlay(`<div class="modal sm"><div class="m-h"><h3>Chủ nhật có chạy chuyến</h3><button class="btn ghost icon" data-close>${ic('x')}</button></div><div class="m-b"><table class="grid" style="width:100%"><tbody>${list.map((x, i) => `<tr><td><label style="display:flex;gap:8px"><input type="checkbox" data-i="${i}" checked> <span><b>${esc(Store.label('driver', x.driver_id))}</b><br><small class="muted">${U.date(x.date)} · ${x.trips} chuyến</small></span></label></td><td class="num">+${U.money(pay(x))}</td></tr>`).join('')}</tbody></table><div class="hint" style="margin-top:8px">Mỗi dòng cộng 1 ngày công = lương cơ bản ÷ 26.</div></div><div class="m-f"><button class="btn" data-close>Huỷ</button><button class="btn primary" id="swOk">${ic('check')} Cộng ngày công</button></div></div>`, (layer, close) => {
+          $('#swOk', layer).onclick = () => { const p = $$('[data-i]:checked', layer).map(c => list[+c.dataset.i]); p.forEach(x => { const r = Store.insert('salary_extra', { code: Store.nextCode('salary_extra', 'CL'), date: x.date, driver_id: x.driver_id, kind: Store.EXTRA_KINDS[0], days: 1, amount: pay(x), note: x.trips + ' chuyến' }); AFTER_SAVE.salary_extra(r); }); close(); toast(`Đã cộng ${p.length} ngày công`); reloadList(); };
+          const reloadList = () => { const h = location.hash; location.hash = '#/p/dashboard'; setTimeout(() => { location.hash = h; }, 0); };
+        });
+      }
+    },
     advBalance: { btn: `<button class="btn" id="ha_advBalance">${ic('cash')} Số dư tạm ứng tài xế</button>`, run(draw) { advBoard(draw); } },
     // Chuyến tài xế tự tạo mà chưa có đơn: chỉ hiện nút khi có
     looseTrips: {
@@ -1118,7 +1137,7 @@
           form.elements.move_type.onchange = pts; pts();
           if (canWage()) {
             form.elements.trip_wage.oninput = e => { e.target.value = e.target.value === '' ? '' : U.money(U.num(e.target.value)); };
-            form.elements.vehicle_id.onchange = () => { const v = Store.get('vehicle', form.elements.vehicle_id.value), d = v && Store.get('driver', v.driver_id); $('#qdw', layer).textContent = d ? `${d.name}: lương cố định ${U.money(d.base_salary)} đ/tháng` : ''; };
+            form.elements.vehicle_id.onchange = () => { const v = Store.get('vehicle', form.elements.vehicle_id.value), d = v && Store.get('driver', v.driver_id); $('#qdw', layer).textContent = d ? `${d.name}: lương cơ bản ${U.money(d.base_salary)} đ/tháng (${U.money(Math.round(Store.dayWage(d)))} đ/ngày)` : ''; };
           }
           form.onsubmit = e => {
             e.preventDefault(); const g = k => String(form.elements[k].value || '').trim();
@@ -1147,7 +1166,7 @@
       run(draw) {
         overlay(`<form class="modal sm" id="sf"><div class="m-h"><h3>Tính lương tài xế</h3><button type="button" class="btn ghost icon" data-close>${ic('x')}</button></div>
           <div class="m-b"><div class="field"><label>Tháng</label><input type="month" name="m" value="${U.today().slice(0, 7)}" required></div>
-          <div class="hint">Lương cơ bản (hồ sơ tài xế) + lương chuyến (số ghi trên từng đơn hoàn thành trong tháng; đơn không ghi thì theo Định mức lương tài xế, hoặc Lương khoán theo tuyến) − tạm ứng lương tháng đó − ứng lương qua App đã chi, chưa trừ. Tài xế đã có bảng lương tháng này được bỏ qua.</div></div>
+          <div class="hint">Lương cơ bản (hồ sơ tài xế, 26 ngày công) + cộng lương / thưởng + lương chuyến (số ghi trên từng đơn hoàn thành trong tháng; đơn không ghi thì theo Định mức lương tài xế, hoặc Lương khoán theo tuyến) − tạm ứng lương tháng đó − ứng lương qua App đã chi, chưa trừ. Tài xế đã có bảng lương tháng này được bỏ qua.</div></div>
           <div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">Tính lương</button></div></form>`, (layer, close) => {
           $('#sf', layer).onsubmit = e => {
             e.preventDefault(); const ym = new FormData(e.target).get('m'); if (!ym) return;
@@ -1176,8 +1195,8 @@
       if (have.has(d.id)) { skipped++; return; }
       const T = Store.driverTrips(d.id, ym, tripWage), wage = T.wage; noNorm += T.noNorm;
       const deduct = Store.all('advance_salary').filter(a => a.driver_id === d.id && String(a.month) === String(+ym.slice(5)) && String(a.year) === ym.slice(0, 4)).reduce((s, a) => s + U.num(a.amount), 0);
-      const base = U.num(d.base_salary);
-      if (!base && !T.trips && !Store.openSalaryAdvances(d.id, ym).length) return;
+      const base = Store.baseDays(d, ym, null, true).reduce((s, x) => s + x.amount, 0); // vào làm / nghỉ giữa tháng: chỉ tính ngày công thực tế
+      if (!base && !T.trips && !Store.monthExtra(d.id, ym) && !Store.openSalaryAdvances(d.id, ym).length) return;
       const sal = Store.insert('salary', applyCalc(M.salary, { code: Store.nextCode('salary', 'BL'), driver_id: d.id, month: ym, status: 'Tạo mới', base, trip_salary: wage, allowance: 0, deduct, trips: T.trips, note: `Tự tính: ${T.trips} chuyến hoàn thành` }));
       Store.linkSalaryAdvances(sal.id, true);
       created++;
@@ -1196,8 +1215,12 @@
     if (pay !== 'Đã thanh toán' && inv.status === 'Đã thu tiền') patch.status = 'Đã xác nhận';
     if (Object.keys(patch).length) Store.update('invoice', id, patch);
   }
-  const afterRemove = (key, old) => { if (['cost_request', 'order'].includes(key) && old) AFTER_SAVE[key](null, old); };
+  const afterRemove = (key, old) => { if (['cost_request', 'order', 'salary_extra'].includes(key) && old) AFTER_SAVE[key](null, old); };
   const AFTER_SAVE = {
+    // Cộng lương / thưởng: vào bảng lương tháng đó nếu tài xế chưa xác nhận
+    salary_extra: (r, old) => {
+      const seen = new Set(); [r, old].filter(Boolean).forEach(x => { const k = x.driver_id + '|' + U.month(x.date); if (seen.has(k)) return; seen.add(k); const s = Store.all('salary').find(s => s.driver_id === x.driver_id && s.month === U.month(x.date) && s.status !== 'Đã hủy'); if (!s) return; if (['Tạo mới', 'Gửi tài xế'].includes(s.status)) Store.linkSalaryAdvances(s.id); else setTimeout(() => alert(`Bảng lương tháng ${U.month(x.date)} của ${Store.label('driver', x.driver_id)} đã được xác nhận nên không tự thay đổi. Hãy ghi khoản này vào tháng sau.`), 50); });
+    },
     // Ứng tiền mới khi tài xế đang âm: báo rõ đã trừ bao nhiêu
     payment_voucher: (r, old) => { if (!r || old || r.kind !== 'Tạm ứng cho tài xế' || !r.driver_id) return; const w = Store.advanceWallet(r.driver_id), was = w.total - U.num(r.amount); if (was < 0) setTimeout(() => alert(`${Store.label('driver', r.driver_id)} đã chi hộ công ty ${U.money(-was)} đ.\nĐã trừ vào lần ứng này: ${U.money(r.amount)} − ${U.money(-was)} = ${w.total < 0 ? 'còn âm ' + U.money(-w.total) : 'còn ' + U.money(w.total)} đ.`), 50); },
     // Đề nghị chi phí "Chi hộ khách" đã duyệt -> tự ghi / sửa / gỡ ở mục Chi hộ
@@ -1289,7 +1312,7 @@
 
   /* ---------- Pages ---------- */
   // Trang báo cáo có chọn khoảng ngày + xuất Excel; body(st, redraw) trả về HTML
-  function exportTable(t, name) { if (!t) return; const lines = [...t.rows].map(tr => [...tr.cells].map(c => '"' + c.innerText.replace(/"/g, '""') + '"').join(',')); download(name + '.csv', '﻿' + lines.join('\r\n'), 'text/csv'); }
+  function exportTable(t, name) { if (!t) return; const lines = [...t.rows].map(tr => [...tr.cells].map(c => '"' + c.innerText.replace(/\s*\n\s*/g, ' · ').replace(/"/g, '""') + '"').join(',')); download(name + '.csv', '﻿' + lines.join('\r\n'), 'text/csv'); }
   function rangePage(el, key, title, sub, body) {
     const ym = U.today().slice(0, 7); const st = PAGES[key] = PAGES[key] || { from: ym + '-01', to: monthEnd(ym) };
     el.innerHTML = head(title, sub, `<button class="btn" id="px">${ic('dl')} Xuất Excel</button>`) + `
@@ -1421,7 +1444,7 @@
           const by = src => f.rows.filter(r => r.kind === 'cost' && (src === 'Lương tài xế' ? isW(r) : r.src === src && !isW(r))).reduce((s, r) => s + r.amount, 0);
           const rts = Store.all('route').filter(r => r.vehicle_id === v.id && r.pickup_date >= st.from && r.pickup_date <= st.to && r.status !== 'Hủy');
           const km = rts.reduce((s, r) => s + U.num(r.km_actual), 0);
-          return { v, ...f, fuel: by('Nhiên liệu'), wage: by('Lương tài xế'), wageOp: f.rows.some(r => r.kind === 'cost' && r.src === 'Chi phí vận hành' && isW(r)), noFuel: Store.all('order').filter(o => o.vehicle_id === v.id && o.status === 'Hoàn thành' && (o.drop_date || o.pickup_date) >= st.from && (o.drop_date || o.pickup_date) <= st.to && !Store.orderFuel(o)).length, req: by('Đề nghị chi phí'), op: by('Chi phí vận hành'), rep: by('Sửa chữa'), trips: rts.length, km };
+          return { v, ...f, fuel: by('Nhiên liệu'), wage: by('Lương tài xế'), wBase: f.rows.filter(r => r.cat === 'Lương cơ bản').reduce((s, r) => s + r.amount, 0), wTrip: f.rows.filter(r => r.src === 'Lương tài xế' && r.cat === 'Lương chuyến').reduce((s, r) => s + r.amount, 0), wageOp: f.rows.some(r => r.kind === 'cost' && r.src === 'Chi phí vận hành' && isW(r)), noFuel: Store.all('order').filter(o => o.vehicle_id === v.id && o.status === 'Hoàn thành' && (o.drop_date || o.pickup_date) >= st.from && (o.drop_date || o.pickup_date) <= st.to && !Store.orderFuel(o)).length, req: by('Đề nghị chi phí'), op: by('Chi phí vận hành'), rep: by('Sửa chữa'), trips: rts.length, km };
         });
         const T = k => rows.reduce((s, r) => s + r[k], 0);
         let detail = '';
@@ -1436,14 +1459,15 @@
             <div>Doanh thu / km</div><div class="num">${U.money(f.km ? Math.round(f.revenue / f.km) : 0)}</div>
             <div>Nhiên liệu / doanh thu</div><div class="num">${pct(f.fuel, f.revenue)}</div>
             <div>Lít dầu / 100km</div><div class="num">${f.km ? (liters / f.km * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) : '—'} <span class="muted">(định mức ${sel.fuel_norm || '—'})</span></div></div></div></div></div>
-            <div class="card"><div class="card-h"><h3>Chi tiết phát sinh</h3></div><div class="card-b" style="max-height:440px;overflow:auto"><table class="grid"><thead><tr><th class="nosort">Ngày</th><th class="nosort">Loại</th><th class="nosort">Nguồn</th><th class="nosort">Khoản mục</th><th class="num nosort">Thu</th><th class="num nosort">Chi</th></tr></thead><tbody>
-            ${f.rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).map(r => `<tr><td>${U.date(r.date)}</td><td>${r.kind === 'rev' ? chip('Doanh thu', 'ok') : chip('Chi phí', 'warn')}</td><td>${esc(r.src || 'Doanh thu')}</td><td>${esc(r.cat)}${r.ref ? `<br><small class="muted">${esc(r.ref)}</small>` : ''}</td><td class="num">${r.kind === 'rev' ? U.money(r.amount) : ''}</td><td class="num">${r.kind === 'cost' ? U.money(r.amount) : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+            ${dayTable(f, sel.id, st)}
+            <div class="card"><div class="card-h"><h3>Chi tiết phát sinh</h3><span class="grow"></span><span class="muted" style="font-size:13px">Lương cơ bản từng ngày xem ở bảng trên</span></div><div class="card-b" style="max-height:440px;overflow:auto"><table class="grid"><thead><tr><th class="nosort">Ngày</th><th class="nosort">Loại</th><th class="nosort">Nguồn</th><th class="nosort">Khoản mục</th><th class="num nosort">Thu</th><th class="num nosort">Chi</th></tr></thead><tbody>
+            ${f.rows.filter(r => r.cat !== 'Lương cơ bản').sort((a, b) => String(b.date).localeCompare(String(a.date))).map(r => `<tr><td>${U.date(r.date)}</td><td>${r.kind === 'rev' ? chip('Doanh thu', 'ok') : chip('Chi phí', 'warn')}</td><td>${esc(r.src || 'Doanh thu')}</td><td>${esc(r.cat)}${r.ref ? `<br><small class="muted">${esc(r.ref)}</small>` : ''}</td><td class="num">${r.kind === 'rev' ? U.money(r.amount) : ''}</td><td class="num">${r.kind === 'cost' ? U.money(r.amount) : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
         }
         $('#rv', el).innerHTML = `<div class="card" style="overflow:auto"><table class="grid"><thead><tr><th class="nosort">Xe / tài xế</th><th class="num nosort">Chuyến</th><th class="num nosort">Doanh thu</th><th class="num nosort">Tiền dầu</th><th class="num nosort">Lương tài xế</th><th class="num nosort">Đề nghị CP</th><th class="num nosort">Sửa chữa</th><th class="num nosort">CP vận hành</th><th class="num nosort">Tổng chi phí</th><th class="num nosort">Lợi nhuận</th><th class="num nosort">Biên</th></tr></thead>
-          <tbody>${rows.map(r => `<tr onclick="location.hash='#/p/rpt_vehicle/${r.v.id}'"><td class="code">${esc(r.v.plate)}<br><small class="muted" style="font-weight:400">${esc(Store.label('driver', r.v.driver_id))}</small></td><td class="num">${r.trips}<br><small class="muted">${U.money(r.km)} km</small></td><td class="num">${U.money(r.revenue)}</td><td class="num">${U.money(r.fuel)}${r.noFuel ? `<br><small class="neg">${r.noFuel} đơn chưa tính dầu</small>` : ''}</td><td class="num">${U.money(r.wage)}${r.wageOp ? '<br><small class="muted">nhập tay</small>' : ''}</td><td class="num">${U.money(r.req)}</td><td class="num">${U.money(r.rep)}</td><td class="num">${U.money(r.op)}</td><td class="num">${U.money(r.cost)}</td><td class="num ${r.profit >= 0 ? 'pos' : 'neg'}"><b>${U.money(r.profit)}</b></td><td class="num">${pct(r.profit, r.revenue)}</td></tr>`).join('')}</tbody>
+          <tbody>${rows.map(r => `<tr onclick="location.hash='#/p/rpt_vehicle/${r.v.id}'"><td class="code">${esc(r.v.plate)}<br><small class="muted" style="font-weight:400">${esc(Store.label('driver', r.v.driver_id))}</small></td><td class="num">${r.trips}<br><small class="muted">${U.money(r.km)} km</small></td><td class="num">${U.money(r.revenue)}</td><td class="num">${U.money(r.fuel)}${r.noFuel ? `<br><small class="neg">${r.noFuel} đơn chưa tính dầu</small>` : ''}</td><td class="num">${U.money(r.wage)}${r.wageOp ? '<br><small class="muted">nhập tay</small>' : r.wage ? `<br><small class="muted">cơ bản ${U.money(r.wBase)}</small><br><small class="muted">chuyến ${U.money(r.wTrip)}</small>${r.wage - r.wBase - r.wTrip ? `<br><small class="muted">thưởng ${U.money(r.wage - r.wBase - r.wTrip)}</small>` : ''}` : ''}</td><td class="num">${U.money(r.req)}</td><td class="num">${U.money(r.rep)}</td><td class="num">${U.money(r.op)}</td><td class="num">${U.money(r.cost)}</td><td class="num ${r.profit >= 0 ? 'pos' : 'neg'}"><b>${U.money(r.profit)}</b></td><td class="num">${pct(r.profit, r.revenue)}</td></tr>`).join('')}</tbody>
           ${sel ? '' : `<tfoot><tr><td>Tổng</td><td class="num">${T('trips')}<br><small class="muted">${U.money(T('km'))} km</small></td><td class="num">${U.money(T('revenue'))}</td><td class="num">${U.money(T('fuel'))}</td><td class="num">${U.money(T('wage'))}</td><td class="num">${U.money(T('req'))}</td><td class="num">${U.money(T('rep'))}</td><td class="num">${U.money(T('op'))}</td><td class="num">${U.money(T('cost'))}</td><td class="num">${U.money(T('profit'))}</td><td class="num">${pct(T('profit'), T('revenue'))}</td></tr></tfoot>`}</table></div>` + detail;
       };
-      el.innerHTML = head('Lãi lỗ theo đầu xe', 'Doanh thu = phiếu doanh thu đã xác nhận. Chi phí = tiền dầu ước tính theo chuyến + lương tài xế (lương chuyến + lương cố định chia theo ngày, tới hôm nay) + đề nghị chi phí đã duyệt + sửa chữa + chi phí vận hành. Tháng nào bạn đã nhập khoản mục "Lương" ở Chi phí vận hành thì lấy số đó, không cộng thêm.', `<button class="btn" id="px">${ic('dl')} Xuất Excel</button>`) + `
+      el.innerHTML = head('Lãi lỗ theo đầu xe', 'Doanh thu = phiếu doanh thu đã xác nhận. Chi phí = tiền dầu ước tính theo chuyến + lương tài xế (lương cơ bản ÷ 26 mỗi ngày thứ 2 → thứ 7, mỗi ngày trừ 1 lần dù chạy mấy chuyến, tới hôm nay + lương chuyến + thưởng) + đề nghị chi phí đã duyệt + sửa chữa + chi phí vận hành. Tháng nào bạn đã nhập khoản mục "Lương" ở Chi phí vận hành thì lấy số đó, không cộng thêm.', `<button class="btn" id="px">${ic('dl')} Xuất Excel</button>`) + `
         <div class="card" style="margin-bottom:16px"><div class="toolbar"><select class="input sm" id="vv" style="width:auto"><option value="">Tất cả xe</option>${vehs.map(v => `<option value="${v.id}" ${v.id === vid ? 'selected' : ''}>${esc(v.plate)}</option>`).join('')}</select>
         <span class="daterange">${ic('clock')}<input type="date" class="input sm" id="f1" value="${st.from}"> – <input type="date" class="input sm" id="f2" value="${st.to}"></span>
         <div class="seg">${[['m', 'Tháng này'], ['pm', 'Tháng trước'], ['q', 'Quý này'], ['y', 'Năm nay']].map(([k, l]) => `<button data-q="${k}">${l}</button>`).join('')}</div></div></div><div class="stack" id="rv"></div>`;
@@ -1488,23 +1512,15 @@
     },
 
     // Lãi lỗ theo chuyến: doanh thu gắn chuyến/đơn của chuyến − chi phí biến đổi của chuyến (không gồm chi phí cố định theo xe)
+    // Lãi lỗ theo chuyến: cùng nguồn số với Lãi lỗ theo đầu xe, Tổng quan (Store.tripFinance)
     rptTrip(el) {
-      rangePage(el, '_rt', 'Lãi lỗ theo chuyến', 'Doanh thu đã xác nhận gắn với chuyến (hoặc đơn hàng của chuyến) − tiền dầu ước tính − lương chuyến − đề nghị chi phí đã duyệt. Chưa gồm chi phí cố định theo xe và lương cố định.', st => {
-        const revs = Store.all('revenue').filter(r => r.status === 'Đã xác nhận');
-        const fuels = Store.all('route_fuel'); const reqs = Store.all('cost_request').filter(x => APPROVED.includes(x.status) && !Store.isChiHo(x));
-        const rows = Store.all('route').filter(r => r.status !== 'Hủy' && (r.pickup_date || '') >= st.from && (r.pickup_date || '') <= st.to).map(rt => {
-          const ids = new Set(rt.order_ids || []);
-          const rev = revs.filter(x => x.route_id === rt.id || (!x.route_id && x.order_id && ids.has(x.order_id))).reduce((s, x) => s + Store.revValue(x), 0);
-          const os = (rt.order_ids || []).map(i => Store.get('order', i)).filter(o => o && !o._deleted), est = os.map(o => Store.orderFuel(o)).filter(Boolean), useEst = est.length && (Store.settings().fuel_basis || '') !== 'Theo phiếu đổ dầu';
-          const fuel = useEst ? est.reduce((s, f) => s + f.money, 0) : fuels.filter(x => x.route_id === rt.id).reduce((s, x) => s + U.num(x.total), 0), wage = os.reduce((s, o) => s + U.num(o.trip_wage), 0);
-          const cost = reqs.filter(x => x.route_id === rt.id).reduce((s, x) => s + U.num(x.amount), 0);
-          return { rt, rev, fuel, wage, cost, profit: rev - fuel - wage - cost };
-        }).sort((a, b) => String(b.rt.pickup_date).localeCompare(String(a.rt.pickup_date)));
-        const T = k => rows.reduce((s, r) => s + r[k], 0); const loss = rows.filter(r => r.profit < 0).length;
-        return `<div class="mini-kpis" style="margin-bottom:14px"><div><small>Số chuyến</small><b>${rows.length}</b></div><div><small>Lợi nhuận chuyến</small><b class="${T('profit') >= 0 ? 'pos' : 'neg'}">${short(T('profit'))}</b></div><div><small>Chuyến lỗ</small><b class="${loss ? 'neg' : ''}">${loss}</b></div></div>
-        <div class="card" style="overflow:auto"><table class="grid"><thead><tr><th class="nosort">Mã chuyến</th><th class="nosort">Ngày</th><th class="nosort">Xe</th><th class="nosort">Tài xế</th><th class="nosort">Tuyến</th><th class="num nosort">Km</th><th class="num nosort">Doanh thu</th><th class="num nosort">Tiền dầu</th><th class="num nosort">Lương chuyến</th><th class="num nosort">Chi phí chuyến</th><th class="num nosort">Lãi / lỗ</th><th class="num nosort">Biên</th></tr></thead><tbody>
-        ${rows.map(r => `<tr onclick="location.hash='#/m/route?id=${r.rt.id}'"><td class="code">${esc(r.rt.code)}</td><td>${U.date(r.rt.pickup_date)}</td><td>${esc(Store.label('vehicle', r.rt.vehicle_id, 'plate'))}</td><td>${esc(Store.label('driver', r.rt.driver_id))}</td><td>${esc([Store.label('location', r.rt.from_location), Store.label('location', r.rt.to_location)].filter(Boolean).join(' → '))}</td><td class="num">${U.money(r.rt.km_actual)}</td><td class="num">${U.money(r.rev)}</td><td class="num">${U.money(r.fuel)}</td><td class="num">${U.money(r.wage)}</td><td class="num">${U.money(r.cost)}</td><td class="num ${r.profit >= 0 ? 'pos' : 'neg'}"><b>${U.money(r.profit)}</b></td><td class="num">${pct(r.profit, r.rev)}</td></tr>`).join('') || '<tr><td colspan="11"><div class="empty">Không có chuyến trong khoảng ngày</div></td></tr>'}</tbody>
-        <tfoot><tr><td>Tổng</td><td></td><td></td><td></td><td></td><td class="num">${U.money(rows.reduce((s, r) => s + U.num(r.rt.km_actual), 0))}</td><td class="num">${U.money(T('rev'))}</td><td class="num">${U.money(T('fuel'))}</td><td class="num">${U.money(T('wage'))}</td><td class="num">${U.money(T('cost'))}</td><td class="num">${U.money(T('profit'))}</td><td class="num">${pct(T('profit'), T('rev'))}</td></tr></tfoot></table></div>`;
+      rangePage(el, '_rt', 'Lãi lỗ theo chuyến', 'Mỗi chuyến = cước − tiền dầu − lương chuyến − lương cơ bản của ngày (ngày chạy 2 chuyến thì chia đôi, vẫn chỉ trừ 1 lần) − chi phí đã duyệt. Phần không gắn chuyến nào nằm ở bảng dưới, nên tổng luôn khớp với Lãi lỗ theo đầu xe và Tổng quan.', st => {
+        const R = Store.tripFinance({ from: st.from, to: st.to }), rows = R.list, T = k => rows.reduce((s, r) => s + r[k], 0), loss = rows.filter(r => r.profit < 0).length, n = x => `<td class="num">${x ? U.money(x) : '—'}</td>`, oth = R.other.reduce((s, x) => s + x.amount, 0), sg = v => v >= 0 ? 'pos' : 'neg';
+        return `<div class="mini-kpis" style="margin-bottom:14px"><div><small>Số chuyến</small><b>${rows.length}</b></div><div><small>Lời / lỗ của các chuyến</small><b class="${sg(T('profit'))}">${U.money(T('profit'))}</b></div><div><small>Chi phí không gắn chuyến</small><b>${U.money(oth)}</b></div><div><small>Lợi nhuận (khớp Tổng quan)</small><b class="${sg(R.profit)}" id="rtP">${U.money(R.profit)}</b></div><div><small>Chuyến lỗ</small><b class="${loss ? 'neg' : ''}">${loss}</b></div></div>
+        ${R.other.length ? `<div class="card" style="margin-bottom:16px;overflow:auto"><div class="card-h"><h3>Chi phí không gắn chuyến nào</h3></div><table class="grid" id="rtO"><tbody>${R.other.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${U.money(x.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Tổng</td><td class="num">${U.money(oth)}</td></tr></tfoot></table></div>` : ''}
+        <div class="card" style="overflow:auto"><table class="grid" id="rtT"><thead><tr><th class="nosort">Chuyến / đơn</th><th class="nosort">Ngày</th><th class="nosort">Xe / tài xế</th><th class="num nosort">Doanh thu</th><th class="num nosort">Tiền dầu</th><th class="num nosort">Lương chuyến</th><th class="num nosort">Lương cơ bản</th><th class="num nosort">Chi phí</th><th class="num nosort">Lời / lỗ</th><th class="num nosort">Biên</th></tr></thead><tbody>
+        ${rows.map(r => `<tr onclick="location.hash='${r.orders[0] ? '#/m/order?id=' + r.orders[0].id : '#/m/route?id=' + r.key.slice(2)}'"><td class="code">${esc(r.orders.map(o => Store.orderName(o)).join(', ') || (r.rt && r.rt.code) || '')}<br><small class="muted" style="font-weight:400">${esc(r.rt ? r.rt.code : 'chưa có chuyến')}${r.km ? ' · ' + U.money(r.km) + ' km' : ''}</small></td><td>${U.date(r.date)}</td><td>${esc(Store.label('vehicle', r.vehicle, 'plate'))}<br><small class="muted">${esc(Store.label('driver', r.driver))}</small></td>${n(r.rev)}${n(r.fuel)}${n(r.trip)}${n(r.base)}${n(r.cost)}<td class="num"><b class="${sg(r.profit)}">${U.money(r.profit)}</b></td><td class="num">${pct(r.profit, r.rev)}</td></tr>`).join('') || '<tr><td colspan="10"><div class="empty">Không có chuyến</div></td></tr>'}</tbody>
+        <tfoot><tr><td>Tổng các chuyến</td><td></td><td></td>${['rev', 'fuel', 'trip', 'base', 'cost'].map(k => `<td class="num">${U.money(T(k))}</td>`).join('')}<td class="num">${U.money(T('profit'))}</td><td class="num">${pct(T('profit'), T('rev'))}</td></tr></tfoot></table></div>`;
       });
     },
 
@@ -1979,7 +1995,7 @@
       const items = Store.trash();
       el.innerHTML = head('Thùng rác', 'Bản ghi bị xoá được giữ ở đây và không tính vào báo cáo. "Xoá vĩnh viễn" không thể hoàn tác.') + `<div class="card" style="overflow:auto"><table class="grid"><thead><tr><th class="nosort">Module</th><th class="nosort">Bản ghi</th><th class="nosort">Xoá lúc</th><th class="nosort">Người xoá</th><th class="nosort"></th></tr></thead><tbody>
         ${items.map(({ col, rec }) => `<tr><td>${esc(M[col] ? M[col].title : col)}</td><td class="code">${esc(titleOf(rec) || rec.id)}</td><td>${U.date(rec._deleted)}</td><td>${esc(rec._deleted_by)}</td><td style="text-align:right"><button class="btn sm" data-r="${col}|${rec.id}">${ic('undo')} Khôi phục</button> <button class="btn sm danger" data-p="${col}|${rec.id}">Xoá vĩnh viễn</button></td></tr>`).join('') || `<tr><td colspan="5"><div class="empty">${ic('trash')}Thùng rác trống</div></td></tr>`}</tbody></table></div>`;
-      $$('[data-r]', el).forEach(a => a.onclick = () => { const [c, id] = a.dataset.r.split('|'); Store.restore(c, id); if (c === 'cost_request') AFTER_SAVE.cost_request(Store.get(c, id)); if (c === 'order') TMG_BK.backTrips(Store.get(c, id)); toast('Đã khôi phục'); PAGES.trash(el); refreshBell(); });
+      $$('[data-r]', el).forEach(a => a.onclick = () => { const [c, id] = a.dataset.r.split('|'); Store.restore(c, id); if (c === 'cost_request') AFTER_SAVE.cost_request(Store.get(c, id)); if (c === 'salary_extra') AFTER_SAVE.salary_extra(Store.get(c, id)); if (c === 'order') TMG_BK.backTrips(Store.get(c, id)); toast('Đã khôi phục'); PAGES.trash(el); refreshBell(); });
       $$('[data-p]', el).forEach(a => a.onclick = () => { const [c, id] = a.dataset.p.split('|'); if (confirm('Xoá vĩnh viễn bản ghi này? Không thể hoàn tác (trừ khi khôi phục từ bản sao lưu).')) { Store.purge(c, id); toast('Đã xoá vĩnh viễn'); PAGES.trash(el); } });
     }
   };

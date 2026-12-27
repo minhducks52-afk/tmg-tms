@@ -50,7 +50,7 @@
     f('fuel_l', 'Dầu tính cho chuyến (lít)', 'num', { sum: true, list: false }), f('fuel_price', 'Giá dầu tính (đ/lít)', 'money', { list: false }),
     f('fuel_cost', 'Tiền dầu tính', 'money', { sum: true, readonly: true, calc: r => { const c = Math.round(U.num(r.fuel_l) * U.num(r.fuel_price)); return c && Math.abs(c - U.num(r.fuel_cost)) <= U.num(r.fuel_price) * 0.01 ? r.fuel_cost : c || ''; }, hint: 'Báo cáo lãi lỗ trừ tiền dầu theo số này. Để trống: tự tính km × định mức xe' }),
     f('trip_wage', 'Lương chuyến của tài xế', 'money', { sum: true, hint: 'Tài xế của đơn thấy số này trên App (chỉ thấy của mình). Chạy xong tự cộng vào bảng lương tháng. Để trống: tính theo định mức' }),
-    f('base_wage', 'Lương cố định của tài xế (tháng)', 'money', { list: false, readonly: true, virtual: r => (Store.get('driver', r.driver_id) || {}).base_salary || '' }),
+    f('base_wage', 'Lương cơ bản của tài xế (tháng)', 'money', { list: false, readonly: true, virtual: r => (Store.get('driver', r.driver_id) || {}).base_salary || '' }),
     f('driver_note', 'Dặn tài xế', 'textarea', { list: false, hint: 'Tài xế đọc được trên App' }),
     f('accepted_by', 'Tài xế tiếp nhận', 'text', { readonly: true, list: false }), f('accepted_at', 'Tiếp nhận lúc', 'datetime', { readonly: true, list: false }),
     f('trip_cost', 'Chi phí chuyến', 'money', { sum: true, readonly: true, virtual: r => { const b = Store.orderBook(r); return b.cost + b.fuel; } }),
@@ -271,8 +271,8 @@
     f('external', 'Là tài xế ngoài', 'select', { options: YN, def: 'Không' }),
     f('license_class', 'Bằng lái', 'select', { options: ['B2', 'C', 'D', 'E', 'FC', 'FE'] }), f('license_no', 'Giấy phép lái xe'),
     f('license_exp', 'Hạn GPLX', 'date'), f('id_no', 'Số CCCD'), f('birthday', 'Ngày sinh', 'date', { list: false }),
-    f('base_salary', 'Lương cơ bản', 'money', { list: false, hint: 'Lương cố định 1 tháng. Báo cáo lãi lỗ chia theo ngày' }),
-    f('salary_from', 'Tính lương cố định từ ngày', 'date', { list: false, hint: 'Để trống: tính từ ngày tạo hồ sơ' }), f('salary_to', 'Nghỉ việc ngày', 'date', { list: false }),
+    f('base_salary', 'Lương cơ bản', 'money', { list: false, hint: 'Lương 1 tháng. Mỗi ngày công = lương ÷ 26, chủ nhật không tính' }),
+    f('salary_from', 'Tính lương cơ bản từ ngày', 'date', { list: false, hint: 'Để trống: tính từ ngày tạo hồ sơ' }), f('salary_to', 'Nghỉ việc ngày', 'date', { list: false }),
     f('active', 'Kích hoạt', 'select', { options: YN, def: 'Có' })
   ]);
   def('vehicle_team', 'Đội tài xế', 'Tài xế', [f('name', 'Tên đội', 'text', { required: true }), f('leader_id', 'Đội trưởng', 'ref', { ref: 'driver' }), f('note', 'Ghi chú')]);
@@ -280,6 +280,14 @@
     f('code', 'Mã', 'code', { prefix: 'TU' }), refDriver({ required: true }), f('month', 'Tháng', 'select', { options: [...Array(12)].map((_, i) => String(i + 1)) }),
     f('year', 'Năm', 'num', { def: new Date().getFullYear() }), f('amount', 'Tổng tiền', 'money', { sum: true }), f('content', 'Nội dung')
   ]);
+  // Thay cho bảng chấm công: ngày thường mặc định đủ công, chỉ ghi phần cộng thêm / trừ bớt
+  def('salary_extra', 'Cộng lương / thưởng', 'Tài xế', [
+    f('code', 'Mã', 'code', { prefix: 'CL' }), f('date', 'Ngày', 'date', { def: 'today', required: true }), refDriver({ required: true }),
+    f('kind', 'Loại', 'select', { options: Store.EXTRA_KINDS, def: Store.EXTRA_KINDS[0], required: true }),
+    f('days', 'Số ngày công', 'num', { def: 1, hint: 'Dùng cho "Làm chủ nhật / ngày lễ" và "Nghỉ không lương": tiền tự tính = số ngày × lương ÷ 26' }),
+    f('amount', 'Số tiền', 'money', { hint: 'Thưởng, phụ cấp, phạt: nhập số tiền. Loại theo ngày: tự tính', calc: r => Store.extraByDay(r) ? Math.round((U.num(r.days) || 1) * Store.dayWage(Store.get('driver', r.driver_id))) : r.amount }),
+    f('signed', 'Tính vào lương', 'money', { sum: true, readonly: true, virtual: r => Store.extraSigned(r) }), f('note', 'Ghi chú')
+  ], { headerActions: ['sundayWork'], note: 'Ngày thường (thứ 2 đến thứ 7) mặc định đủ công, không cần chấm. Chỉ ghi ở đây khi tài xế làm chủ nhật, được thưởng, nghỉ không lương hoặc bị phạt. Tự vào bảng lương và lãi lỗ của xe.' });
   def('time_sheet', 'Bảng chấm công', 'Tài xế', [
     refDriver({ required: true }), f('month', 'Tháng (YYYY-MM)', 'text', { def: () => U.today().slice(0, 7) }),
     f('work_days', 'Ngày công', 'num'), f('off_days', 'Ngày nghỉ', 'num'), f('trips', 'Số chuyến', 'num'), f('note', 'Ghi chú')
@@ -289,7 +297,7 @@
     f('status', 'Trạng thái', 'select', { options: ['Tạo mới', 'Gửi tài xế', 'Chờ xác nhận', 'Đã xác nhận', 'Đã duyệt', 'Đã hủy'], def: 'Gửi tài xế', badge: true, hint: '"Gửi tài xế": tài xế thấy ngay trên App. "Tạo mới": bản nháp, tài xế chưa thấy.' }),
     f('base', 'Lương cơ bản', 'money'), f('trip_salary', 'Lương chuyến', 'money'), f('allowance', 'Phụ cấp', 'money'),
     f('deduct', 'Khấu trừ / tạm ứng', 'money', { hint: 'Không nhập lại các khoản ứng lương từ App: hệ thống tự trừ ở ô bên cạnh' }),
-    f('app_advance', 'Ứng lương qua App', 'money', { sum: true, readonly: true }),
+    f('extra', 'Cộng lương / thưởng (+/−)', 'money', { sum: true, readonly: true }), f('app_advance', 'Ứng lương qua App', 'money', { sum: true, readonly: true }),
     f('trips', 'Số chuyến', 'num', { list: false }), f('note', 'Ghi chú', 'textarea', { list: false }),
     f('total', 'Thực lĩnh', 'money', { sum: true, readonly: true, calc: r => Store.salaryTotal(r) })
   ], { headerActions: ['calcSalary'], rowActions: ['sendSalary'], note: 'Chỉ Kế toán và Quản trị viên (giám đốc) được nhập lương. Bảng lương ở trạng thái "Gửi tài xế" sẽ hiện trên App của đúng tài xế đó để xác nhận.' });
@@ -381,7 +389,7 @@
     { title: 'Vận hành', icon: 'truck', items: ['order', { id: 'cust_orders', title: 'Đơn gửi khách', page: 'custOrders' }, { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, { id: 'board', title: 'Bảng điều vận', page: 'board' }, 'route_fuel', { id: 'fuel_track', title: 'Theo dõi dầu', page: 'fuelTrack' }, 'document'] },
     { title: 'Doanh thu & Chi phí', icon: 'money', items: ['revenue', 'invoice', 'chi_ho', { id: 'receivable', title: 'Công nợ & thanh toán', page: 'receivable' }, 'customer_payment', 'cost_request', 'op_cost', 'receipt_voucher', 'payment_voucher', { id: 'import_month', title: 'Nhập bảng tổng hợp tháng (Excel)', page: 'importMonth' }] },
     { title: 'Báo cáo', icon: 'chart', items: [{ id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu - chi phí theo tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },
-    { title: 'Tài xế', icon: 'user', items: ['driver', 'vehicle_team', 'advance_salary', 'time_sheet', 'salary', 'contract_salary', 'incident'] },
+    { title: 'Tài xế', icon: 'user', items: ['driver', 'vehicle_team', 'advance_salary', 'salary_extra', 'salary', 'contract_salary', 'incident'] },
     { title: 'Xe', icon: 'car', items: ['vehicle', 'vehicle_group', 'contractor', 'trailer', 'container', 'repair_ticket', 'accessory', 'vehicle_tire', 'assets'] },
     { title: 'Khách hàng', icon: 'id', items: [{ id: 'cust_ledger', title: 'Đơn hàng theo khách', page: 'custLedger' }, 'customer', 'project', 'contract', 'contact', 'customer_group'] },
     { title: 'Định mức', icon: 'cash', items: ['road', 'road_schedule', 'price_quote', 'quota', 'fuel_quota', 'payroll', 'route_tolls'] },
