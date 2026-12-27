@@ -663,12 +663,26 @@
   Store.paidOf = (t, id) => { const x = Store.receivables().byKey.get(t + '|' + id); return x ? x.paid : 0; };
 
   /* ---- Phiếu chi tạm ứng cho tài xế: trừ dần theo chi phí / dầu tài xế nhập "Trừ vào tạm ứng" ---- */
-  Store.advanceUse = function (pv) {
+  /* Số dư tạm ứng được phép ÂM: tài xế chi vượt tiền ứng = tài xế chi hộ công ty. Phiếu âm tự được bù bằng phiếu còn tiền khác của
+     cùng tài xế (cũ trước), nên công ty ứng tiếp là tự trừ phần âm. Phần bù chỉ ghi cố định (carry_in / carry_out) khi quyết toán. */
+  const advRaw = function (pv) {
     const reqs = Store.all('cost_request').filter(c => c.advance_id === pv.id && c.status !== 'Từ chối');
     const fuels = Store.all('route_fuel').filter(f => f.advance_id === pv.id);
     const pending = reqs.filter(c => !['Đã duyệt', 'Đã chi'].includes(c.status)).reduce((s, c) => s + U.num(c.amount), 0);
     const used = reqs.reduce((s, c) => s + U.num(c.amount), 0) + fuels.reduce((s, f) => s + U.num(f.total), 0);
-    return { reqs, fuels, used, pending, remain: U.num(pv.amount) - used };
+    return { reqs, fuels, used, pending, raw: U.num(pv.amount) - used - U.num(pv.carry_in) + U.num(pv.carry_out) };
+  };
+  const isOpenAdv = p => p.kind === 'Tạm ứng cho tài xế' && p.adv_status !== 'Đã quyết toán';
+  // { list: [{ pv, used, pending, raw, remain, moves }], total, pending }; moves: { from, to, a } = phiếu "to" bù cho phiếu "from"
+  Store.advanceWallet = function (driverId) {
+    const list = driverId ? Store.all('payment_voucher').filter(p => p.driver_id === driverId && isOpenAdv(p)).map(pv => Object.assign({ pv, moves: [] }, advRaw(pv))).sort((a, b) => String(a.pv.date).localeCompare(String(b.pv.date)) || String(a.pv.created_at).localeCompare(String(b.pv.created_at))) : [];
+    list.forEach(x => { x.remain = x.raw; });
+    list.filter(x => x.raw < 0).forEach(n => list.filter(x => x.raw > 0).forEach(p => { const a = Math.min(-n.remain, p.remain); if (a > 0) { n.remain += a; p.remain -= a; const m = { from: n.pv.id, to: p.pv.id, a }; n.moves.push(m); p.moves.push(m); } }));
+    return { list, total: list.reduce((s, x) => s + x.raw, 0), pending: list.reduce((s, x) => s + x.pending, 0) };
+  };
+  Store.advanceUse = function (pv) {
+    const x = isOpenAdv(pv) && Store.advanceWallet(pv.driver_id).list.find(a => a.pv.id === pv.id); if (x) return x;
+    const r = advRaw(pv); return Object.assign(r, { remain: r.raw, moves: [] });
   };
   /* ---- Ứng lương: đề nghị chi phí với hình thức "Ứng lương (trừ vào lương)" ----
      Chỉ khoản ĐÃ CHI mới trừ. Mỗi khoản gắn với đúng 1 bảng lương (salary_id) nên không trừ hai lần;
@@ -805,13 +819,12 @@
 
   // Các phiếu tạm ứng còn hiệu lực của tài xế, cũ nhất trước
   Store.openAdvances = function (driverId) {
-    return Store.all('payment_voucher').filter(p => p.driver_id === driverId && p.kind === 'Tạm ứng cho tài xế' && p.adv_status !== 'Đã quyết toán')
-      .map(pv => Object.assign({ pv }, Store.advanceUse(pv))).sort((a, b) => String(a.pv.date).localeCompare(String(b.pv.date)));
+    return Store.advanceWallet(driverId).list;
   };
   // Chọn phiếu để trừ: phiếu cũ nhất còn đủ tiền, nếu không có thì phiếu cũ nhất còn tiền
   Store.pickAdvance = function (driverId, amount) {
-    const open = Store.openAdvances(driverId).filter(a => a.remain > 0);
-    const a = open.find(x => x.remain >= amount) || open[0];
+    // Hết tiền vẫn trừ được: ghi vào phiếu mới nhất, số dư thành âm
+    const all = Store.openAdvances(driverId), open = all.filter(a => a.remain > 0), a = open.find(x => x.remain >= amount) || open[0] || all[all.length - 1];
     return a ? a.pv : null;
   };
 

@@ -38,6 +38,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - **Đơn gửi khách** (*Vận hành → Đơn gửi khách*): chỉ cước, phát sinh, VAT, chi hộ; in / PDF, Excel, sao chép gửi Zalo
 - **Đơn hàng theo khách** (*Khách hàng*): mỗi đơn 1 dòng, cước và chi hộ thu riêng, đã / chưa xuất hoá đơn
 - **Lương và dầu trong lãi lỗ**: lương chuyến theo chuyến, lương cố định chia theo ngày; dầu theo ước tính của chuyến (đổi ở *Thiết lập*). Xe-tháng đã nhập khoản mục "Lương" ở Chi phí vận hành thì dùng số đó
+- **Số dư tạm ứng âm**: tài xế chi vượt tiền ứng vẫn gửi và duyệt được; số âm = tài xế chi hộ công ty, phiếu ứng sau tự trừ (*Phiếu chi → Số dư tạm ứng tài xế*)
 - **Duyệt chi phí**: sửa được khoản chi, số tiền, số HĐ, đơn hàng ngay trong hộp duyệt; phí nâng / hạ duyệt xong tự điền vào đơn
 - **Theo dõi dầu** (*Vận hành → Theo dõi dầu*): đầu kỳ + đổ thêm − cuối kỳ, so với dầu tính trên từng đơn
 - **Quyền nhập cước / lương chuyến**: Kế toán, Quản trị viên; Điều vận chỉ khi được cấp (*Quản trị → Tài khoản đăng nhập*). Tài xế không bao giờ nhập hay thấy cước

@@ -259,7 +259,8 @@
     f('cost_request_id', 'Đề nghị chi phí', 'ref', { ref: 'cost_request', show: 'code', readonly: true, list: false }),
     f('route_id', 'Quyết toán chuyến', 'ref', { ref: 'route', show: 'code', readonly: true, list: false }),
     f('note', 'Ghi chú')
-  ], { rowActions: ['settleAdvance'], note: 'Phiếu "Tạm ứng cho tài xế" được báo ngay trên App tài xế; chi phí, dầu tài xế nhập với hình thức "Trừ vào tạm ứng" sẽ trừ dần vào phiếu. Phiếu "Thanh toán chi phí" được tạo tự động khi đánh dấu đề nghị "Đã chi" hoặc khi quyết toán.' });
+    , f('carry_in', 'Bù phần âm phiếu trước', 'money', { readonly: true, list: false }), f('carry_out', 'Phần âm đã trừ phiếu sau', 'money', { readonly: true, list: false })
+  ], { rowActions: ['settleAdvance'], headerActions: ['advBalance'], note: 'Tài xế chi vượt tiền ứng thì số dư âm (tài xế chi hộ công ty), lần ứng sau tự trừ. Phiếu "Tạm ứng cho tài xế" được báo ngay trên App tài xế; chi phí, dầu tài xế nhập với hình thức "Trừ vào tạm ứng" sẽ trừ dần vào phiếu. Phiếu "Thanh toán chi phí" được tạo tự động khi đánh dấu đề nghị "Đã chi" hoặc khi quyết toán.' });
 
   /* ===== TÀI XẾ ===== */
   def('driver', 'Tài xế', 'Tài xế', [

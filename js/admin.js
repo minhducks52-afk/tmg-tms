@@ -809,6 +809,17 @@
     const advance = U.num(rt.advance);
     return { reqs, pending, fuels, advance, spent, balance: advance - spent }; // balance > 0: tài xế hoàn lại; < 0: công ty trả thêm
   }
+  // Số dư tạm ứng sau khi đã tính cả khoản đang duyệt; âm vẫn duyệt được
+  const advNote = id => { const t = Store.advanceWallet(id).total; return t < 0 ? `<b class="neg">số dư âm ${U.money(-t)} đ</b>: tài xế đang chi hộ công ty, vẫn duyệt được, lần ứng sau tự trừ` : `số dư còn ${U.money(t)} đ`; };
+  // Bảng số dư tạm ứng của từng tài xế
+  function advBoard(draw) {
+    const rows = Store.all('driver').map(d => ({ d, w: Store.advanceWallet(d.id) })).filter(x => x.w.list.length || x.d.active !== 'Không');
+    overlay(`<div class="modal" id="advB"><div class="m-h"><h3>Số dư tạm ứng tài xế</h3><button class="btn ghost icon" data-close>${ic('x')}</button></div><div class="m-b" style="overflow:auto"><table class="grid" style="width:100%"><thead><tr><th class="nosort">Tài xế</th><th class="num nosort">Đã ứng (chưa quyết toán)</th><th class="num nosort">Đã chi</th><th class="num nosort">Trong đó chờ duyệt</th><th class="num nosort">Số dư</th><th class="nosort"></th></tr></thead><tbody>
+      ${rows.map(({ d, w }) => `<tr><td class="code">${esc(d.name)}</td><td class="num">${U.money(w.list.reduce((s, x) => s + U.num(x.pv.amount), 0))}</td><td class="num">${U.money(w.list.reduce((s, x) => s + x.used, 0))}</td><td class="num">${U.money(w.pending)}</td><td class="num"><b class="${w.total < 0 ? 'neg' : 'pos'}">${U.money(w.total)}</b>${w.total < 0 ? '<br><small class="neg">tài xế chi hộ công ty</small>' : ''}</td><td><button class="btn sm" data-more="${d.id}">Ứng thêm</button></td></tr>`).join('')}</tbody></table>
+      <div class="hint" style="margin-top:10px">Số âm: tài xế đã bỏ tiền túi chi hộ công ty. Lập phiếu ứng mới thì số âm tự trừ vào phiếu đó.</div></div></div>`, (layer, close) => {
+      $$('[data-more]', layer).forEach(b => b.onclick = () => { const d = Store.get('driver', b.dataset.more); close(); openForm(M.payment_voucher, { driver_id: d.id, vehicle_id: d.vehicle_id || '', date: U.today(), method: 'Tiền mặt', kind: 'Tạm ứng cho tài xế' }, draw); });
+    });
+  }
   const ROW_ACTIONS = {
     // Tài xế xin xoá đề nghị đã duyệt: văn phòng đồng ý thì vào Thùng rác, không thì giữ nguyên
     approveDelete: {
@@ -848,7 +859,7 @@
         reviewModal(lvl2 ? 'Xác nhận duyệt chi (Quản trị viên)' : (isFinal() ? 'Duyệt đề nghị chi phí (Quản trị viên)' : 'Duyệt đề nghị chi phí (Kế toán)'), [
           ['Mã', esc(r.code)], ['Xe', esc(Store.label('vehicle', r.vehicle_id))], ['Tài xế', esc(Store.label('driver', r.driver_id))], ['Khoản mục', esc(Store.costName(r))],
           ['Số tiền', `<b>${U.money(r.amount)} đ</b>`], ['Ngày', U.date(r.date)], ['Nội dung', esc(r.description)], ['Hình thức', esc(r.pay_method)]
-        ].concat(r.cont_no ? [['Container', esc(r.cont_no)]] : [], r.inv_no ? [['Số hoá đơn', esc(r.inv_no)]] : []).concat(Store.isSalaryAdvance(r) ? [['Trừ vào lương tháng', esc(Store.advanceMonth(r))], ['Lương cơ bản', U.money((Store.get('driver', r.driver_id) || {}).base_salary) + ' đ'], ['Đã ứng, chưa trừ', U.money(Store.openSalaryAdvances(r.driver_id).reduce((s, x) => s + U.num(x.amount), 0)) + ' đ']] : []).concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · còn ${U.money(Store.advanceUse(pv).remain)} đ<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? (Store.isSalaryAdvance(r) ? 'Đã duyệt, chờ chi tiền (trừ vào lương sau khi chi)' : 'Đã duyệt') : 'Chuyển Quản trị viên xác nhận']]), r.image,
+        ].concat(r.cont_no ? [['Container', esc(r.cont_no)]] : [], r.inv_no ? [['Số hoá đơn', esc(r.inv_no)]] : []).concat(Store.isSalaryAdvance(r) ? [['Trừ vào lương tháng', esc(Store.advanceMonth(r))], ['Lương cơ bản', U.money((Store.get('driver', r.driver_id) || {}).base_salary) + ' đ'], ['Đã ứng, chưa trừ', U.money(Store.openSalaryAdvances(r.driver_id).reduce((s, x) => s + U.num(x.amount), 0)) + ' đ']] : []).concat(r.advance_id ? [['Trừ vào tạm ứng', (() => { const pv = Store.get('payment_voucher', r.advance_id); return pv ? `<b>${esc(pv.code)}</b> · ${esc(pv.purpose || '')} · ${advNote(r.driver_id)}<br><span class="muted">Duyệt xong chuyển thẳng "Đã chi" (tiền đã ứng trước)</span>` : '—'; })()]] : []).concat(lvl2 ? [['Kế toán duyệt', esc((r.acc_approver || '') + ' · ' + U.date(r.acc_approved_at))]] : [['Sau khi duyệt', isFinal() ? (Store.isSalaryAdvance(r) ? 'Đã duyệt, chờ chi tiền (trừ vào lương sau khi chi)' : 'Đã duyệt') : 'Chuyển Quản trị viên xác nhận']]), r.image,
         (ok, patch) => { approveRec(patch ? Store.update('cost_request', r.id, patch, null, patch.adjust_note ? { action: 'Sửa khi duyệt', record: r.code + ' · ' + patch.adjust_note } : null) : r, ok); const n = Store.get('cost_request', r.id); toast(ok === true ? (n.status === 'Đã duyệt' ? 'Đã duyệt ' : 'Kế toán đã duyệt, chờ QTV xác nhận: ') + r.code + (Store.isChiHo(n) ? n.order_id ? ' — đã cộng vào đơn ' + Store.orderName(Store.get('order', n.order_id)) : ' — đã vào Chi hộ' : '') : 'Đã từ chối ' + r.code); draw && draw(); refreshBell(); }, chargeBox(r));
       },
       bulk: {
@@ -893,13 +904,16 @@
         overlay(`<div class="modal sm"><div class="m-h"><h3>Quyết toán tạm ứng ${esc(r.code)}</h3><button class="btn ghost icon" data-close>${ic('x')}</button></div>
           <div class="m-b"><div class="dl">${line('Tài xế', esc(Store.label('driver', r.driver_id)))}${line('Mục đích', esc(r.purpose || ''))}${line('Số tiền tạm ứng', U.money(r.amount) + ' đ')}
           ${line('Đã dùng', `${U.money(u.used)} đ <span class="muted">(${u.reqs.length} đề nghị, ${u.fuels.length} lần đổ dầu)</span>`)}
+          ${u.moves.map(m => { const o = Store.get('payment_voucher', m.to === r.id ? m.from : m.to) || {}; return m.to === r.id ? line('Bù phần âm phiếu ' + esc(o.code), '−' + U.money(m.a) + ' đ') : line('Đã trừ vào phiếu ' + esc(o.code), U.money(m.a) + ' đ'); }).join('')}
           ${line('Kết quả', `<b>${u.remain >= 0 ? `Tài xế hoàn lại ${U.money(u.remain)} đ` : `Công ty trả thêm ${U.money(-u.remain)} đ`}</b>`)}</div>
           ${u.pending ? `<div class="err" style="margin-top:12px">Còn ${U.money(u.pending)} đ chi phí trừ tạm ứng đang chờ duyệt. Nên duyệt xong trước khi quyết toán.</div>` : ''}
-          ${u.remain < 0 ? '<div class="hint" style="margin-top:10px">Hệ thống tạo phiếu chi phần công ty trả thêm.</div>' : ''}</div>
+          ${u.remain < 0 ? '<div class="hint" style="margin-top:10px">Quyết toán: tạo phiếu chi để trả ngay cho tài xế. Nếu muốn trừ vào lần ứng sau thì bấm Huỷ, không cần quyết toán phiếu này.</div>' : ''}</div>
           <div class="m-f"><button class="btn" data-close>Huỷ</button><button class="btn ok" id="ok">${ic('check')} Quyết toán</button></div></div>`, (layer, close) => {
           $('#ok', layer).onclick = () => {
             let pc = null;
             if (u.remain < 0) pc = Store.insert('payment_voucher', { code: Store.nextCode('payment_voucher', 'PC'), driver_id: r.driver_id || '', vehicle_id: r.vehicle_id || '', date: U.today(), amount: -u.remain, method: 'Tiền mặt', kind: 'Thanh toán chi phí', note: 'Quyết toán tạm ứng ' + r.code });
+            // Phần bù giữa các phiếu được ghi cố định, để phiếu còn lại không đổi số dư khi phiếu này đã đóng
+            u.moves.forEach(m => { const a = Store.get('payment_voucher', m.from), b = Store.get('payment_voucher', m.to); Store.update('payment_voucher', m.from, { carry_out: U.num(a.carry_out) + m.a }); Store.update('payment_voucher', m.to, { carry_in: U.num(b.carry_in) + m.a }); });
             Store.update('payment_voucher', r.id, { adv_status: 'Đã quyết toán', adv_settled_at: U.today(), adv_return: Math.max(0, u.remain) });
             close(); toast('Đã quyết toán ' + r.code + (pc ? ', tạo phiếu ' + pc.code : '')); draw && draw();
           };
@@ -1073,6 +1087,7 @@
     return x ? x.id : Store.insert('location', { code: Store.nextCode('location', 'DD'), name, type: 'Khác' }).id;
   };
   const HEADER_ACTIONS = {
+    advBalance: { btn: `<button class="btn" id="ha_advBalance">${ic('cash')} Số dư tạm ứng tài xế</button>`, run(draw) { advBoard(draw); } },
     // Chuyến tài xế tự tạo mà chưa có đơn: chỉ hiện nút khi có
     looseTrips: {
       get btn() { const n = Store.all('route').filter(r => r.status !== 'Hủy' && !(r.order_ids || []).length).length; return n ? `<a class="btn" href="#/m/route?f=has_order:Chưa gắn đơn">${ic('alert')} Chuyến chưa có đơn (${n})</a>` : ''; },
@@ -1183,6 +1198,8 @@
   }
   const afterRemove = (key, old) => { if (['cost_request', 'order'].includes(key) && old) AFTER_SAVE[key](null, old); };
   const AFTER_SAVE = {
+    // Ứng tiền mới khi tài xế đang âm: báo rõ đã trừ bao nhiêu
+    payment_voucher: (r, old) => { if (!r || old || r.kind !== 'Tạm ứng cho tài xế' || !r.driver_id) return; const w = Store.advanceWallet(r.driver_id), was = w.total - U.num(r.amount); if (was < 0) setTimeout(() => alert(`${Store.label('driver', r.driver_id)} đã chi hộ công ty ${U.money(-was)} đ.\nĐã trừ vào lần ứng này: ${U.money(r.amount)} − ${U.money(-was)} = ${w.total < 0 ? 'còn âm ' + U.money(-w.total) : 'còn ' + U.money(w.total)} đ.`), 50); },
     // Đề nghị chi phí "Chi hộ khách" đã duyệt -> tự ghi / sửa / gỡ ở mục Chi hộ
     cost_request: (r, old) => {
       const x = r || (old && Store.get('cost_request', old.id)); TMG_BK.syncRequest(x);
