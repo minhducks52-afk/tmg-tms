@@ -447,18 +447,18 @@
       // File Excel: đọc lại bằng bộ đọc xlsx của TMG
       const blob = WA.TMG_BK.excel(inv);
       const sheets = await WA.TMG_Import.readXlsx(await blob.arrayBuffer());
-      eq(sheets.map(s => s.name), ['bảng kê', 'chi hộ'], 'Hai sheet như mẫu');
+      eq(sheets.map(s => s.name), ['BẢNG KÊ', 'CHI HỘ', 'BẢNG KÊ RỖNG'], 'Tách trang như mẫu');
       const flat = s => Object.values(s.rows).flatMap(r => Object.values(r));
       const s1 = flat(sheets[0]), s2 = flat(sheets[1]);
       ok(s1.includes('BẢNG KÊ CƯỚC VẬN CHUYỂN THÁNG 11 NĂM 2026'), 'Tiêu đề bảng kê: ' + s1.filter(v => /BẢNG KÊ/.test(v)));
       ok(s1.includes('KÍNH GỬI: KHÁCH BẢNG KÊ THỬ'), 'Kính gửi khách');
-      ok(s1.includes('TSTU7000001') && s1.includes('Lưu bãi') && s1.includes('Neo cont') && s1.includes('Địa điểm đóng/ rút hàng'), 'Cột cont, lưu bãi, neo cont, đóng/rút');
-      const tot = 4672000 + 4500000, vat = Math.round(4672000 * 0.08) + Math.round(4500000 * 0.08);
-      ok(s1.includes(tot + vat), 'Tổng tiền XHĐ ' + (tot + vat) + ' không có trong file');
+      ok(s1.includes('TSTU7000001') && s1.includes('Lưu bãi') && !s1.includes('Neo cont') && flat(sheets[2]).includes('Neo cont') && s1.includes('Địa điểm đóng hàng'), 'Cột cont, lưu bãi, neo cont, đóng/rút');
+      const s3 = flat(sheets[2]), g = x => x + Math.round(x * 0.08);
+      ok([s1, s3].some(s => s.includes(g(4672000))) && [s1, s3].some(s => s.includes(g(4500000))), 'Tổng tiền XHĐ từng trang'); eq([s1, s3].filter(s => s.includes('TSTU7000002')).length, 1, 'Cont chỉ nằm ở 1 trang cước');
       ok(s1.includes('- Số tài khoản: 999 Tại Ngân hàng Thử'), 'Tài khoản nhận cước');
-      ok(s2.includes('BẢNG CHI HỘ THÁNG 11 NĂM 2026') && s2.includes('1592301') && s2.includes('246812') && s2.includes(2832000), 'Sheet chi hộ: số HĐ nâng/hạ, tổng');
+      ok(s2.includes('BẢNG CHI HỘ VẬN CHUYỂN THÁNG 11 NĂM 2026') && s2.includes('1592301') && s2.includes('246812') && s2.includes(2832000), 'Sheet chi hộ: số HĐ nâng/hạ, tổng');
       ok(!s2.includes('TSTU7000002'), 'Cont không có chi hộ không nằm trong sheet chi hộ');
-      ok(s2.includes('- Tên người thụ hưởng: Người Nhận Thử') && s2.includes('- Số tài khoản: 888 Tại Ngân hàng B'), 'Người nhận tiền chi hộ riêng');
+      ok(s2.includes('- Tên người thụ hưởng: Người Nhận Thử') && s2.includes('- Số tài khoản: 888') && s2.includes('Tại Ngân hàng B'), 'Người nhận tiền chi hộ riêng');
       ok(/^Bang-ke-.*2026-11\.xlsx$/.test(WA.TMG_BK.fileName(inv)), WA.TMG_BK.fileName(inv));
 
       // Số hóa đơn của bảng kê -> gắn cho doanh thu / chi hộ (công nợ theo hóa đơn)
@@ -735,7 +735,7 @@
       eq(SA.receivables().items.filter(x => x.order === o.id).reduce((s, x) => s + x.due, 0), d.total, 'Phải khớp công nợ');
       await openRec('order', o.id); const box = d3.querySelector('.drawer').innerText; ok(['222.000', '77.000', '1.200.000', '411.000', '1.910.000', '1.010.000', '133.000'].every(x => box.includes(x)) && !box.includes('999.000'), 'Bảng chi phí trong đơn');
       q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/cust_orders'; await sleep(80); const m = q3('#com'); m.value = '2034-05'; m.dispatchEvent(new WA.Event('change')); await sleep(60); const page = d3.querySelector('.content').innerText; ok(/7\.010\.000/.test(page) && /Chưa thanh toán/.test(page), 'Trang gửi khách');
-      q3('[data-p="' + o.id + '"]').click(); await sleep(50); const paper = q3('.cp').innerText; ok(/N-55/.test(paper) && /Vé cổng/.test(paper) && /7\.010\.000/.test(paper), 'Phiếu gửi khách'); ['222.000', '1.200.000', '411.000', '1.910.000', 'Sửa xe', 'Lương', 'Dầu', 'Lời'].forEach(x => ok(!(paper + page.replace(/.*không nằm ở đây.*/, '')).includes(x), 'Lộ nội bộ cho khách: ' + x));
+      q3('[data-p="' + o.id + '"]').click(); await sleep(50); const paper = d3.querySelector('#modal-root .modal').innerText; ok(/N-55/.test(paper) && /Vé cổng/.test(paper) && /7\.010\.000/.test(paper), 'Phiếu gửi khách'); ['222.000', '1.200.000', '411.000', '1.910.000', 'Sửa xe', 'Lương', 'Dầu', 'Lời'].forEach(x => ok(!(paper + page.replace(/.*không nằm ở đây.*/, '')).includes(x), 'Lộ nội bộ cho khách: ' + x));
       ok(WA.TMG_BK.excel({ customer_id: cu.id, vat: '8%', order_ids: [o.id] }).size > 1000); login('dieuvan'); await openRec('order', o.id); ok(!/411\.000|1\.910\.000/.test(d3.querySelector('.drawer').innerText), 'Điều vận thấy lương / lời lỗ'); login('admin');
       SA.all('cost_request').filter(r => /^GK\d/.test(r.code)).forEach(r => { SA.remove('cost_request', r.id); WA.TMG_BK.syncRequest(SA.get('cost_request', r.id)); }); SA.all('revenue').filter(r => r.order_id === o.id).forEach(r => SA.remove('revenue', r.id)); WA.TMG_BK.dropTrips(o); SA.remove('order', o.id); await sleep(150); ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });
@@ -861,6 +861,17 @@
       login('admin'); const cu = SA.all('customer')[0], day = n => { const d = new Date(U.today() + 'T12:00:00'); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); }, c = SA.insert('chi_ho', { code: 'CH-CUOC', date: day(6), customer_id: cu.id, cont_no: 'CUOC1234567', kind: 'Cược cont', amount: 9000000 }), hit = () => (SA.audit().find(g => g.key === 'deposit') || { items: [] }).items.some(x => x.label === 'CUOC1234567');
       const set = async v => { d3.querySelector('#modal-root').innerHTML = ''; WA.location.hash = '#/p/dashboard'; await sleep(40); WA.location.hash = '#/p/settings'; await sleep(80); q3('#sf').elements.deposit_days.value = v; q3('#sf').requestSubmit(); await sleep(60); };
       await set(''); eq(hit(), false, 'Mặc định 10 ngày'); await set('5'); eq(hit(), true, 'Đặt 5 ngày'); await set('6'); eq(hit(), false, 'Đúng 6 ngày thì chưa quá'); await set('0'); eq(hit(), true, 'Số 0'); await set(''); SA.remove('chi_ho', c.id); ok(!A.errors.length, A.errors.join('\n'));
+    });
+
+    await t('Bảng kê đúng mẫu: tách cước / chi hộ, cont rỗng riêng trang, seal, tên công ty khách, tổng đủ mọi dòng, bản in giống Excel', async () => {
+      login('admin'); const old = JSON.parse(JSON.stringify(SA.settings())); SA.saveSettings({ company: 'CÔNG TY THỬ', company_en: 'THU CO., LTD', address: '1 Đường A', email: 'a@b.vn', phone: '0900', bank: '111 Tại Ngân hàng A', chiho_payee: 'Người Nhận', chiho_bank: '222 Tại Ngân hàng B' });
+      const cu = SA.insert('customer', { name: 'Anh Thử', inv_name: 'Công ty CP Khách Thử', short_name: 'KTHU', bk_ref: 'TMG/KT', address: 'Cảng X', tax_code: '0312' }), v = SA.insert('vehicle', { plate: '99K-BK.1' }), mk = (n, x) => SA.insert('order', Object.assign({ code: n, order_no: n, status: 'Hoàn thành', customer_id: cu.id, vehicle_id: v.id, pickup_date: '2021-12-12', drop_date: '2021-12-12', cont_size: "40'", move_type: 'Xuất', stuff_place: 'KHO K', freight: 4300000, vat: '8%', booking: 'BK1' }, x));
+      const os = [mk('BKEU0000001', { freight: 6200000, drop_fee: 1881000, drop_inv: '261289', seal_no: 'EMC1' }), mk('BKEU0000002', { lift_fee: 755000, lift_inv: '336804', seal_no: 'J98' }), mk('BKEU0000003', { cont_size: "45'" }), mk('BKEU0000004', { move_type: 'Rỗng', stuff_place: '', freight: 2200000 })], inv = { customer_id: cu.id, vat: '8%', order_ids: os.map(o => o.id), invoice_no: '77' };
+      const sh = await WA.TMG_Import.readXlsx(await WA.TMG_BK.excel(inv).arrayBuffer()), F = s => Object.values(s.rows).flatMap(r => Object.values(r)); eq(sh.map(s => s.name), ['KTHU BK', 'KTHU CH', 'RỖNG KTHU BK'], 'Trang rỗng không có chi hộ thì không tạo trang trống');
+      const [a, b, c] = sh.map(F); ok(['THU CO., LTD', 'KÍNH GỬI: CÔNG TY CP KHÁCH THỬ', 'MST: 0312', 'TMG/KT HDS 77', 'BẢNG KÊ CƯỚC VẬN CHUYỂN THÁNG 12 NĂM 2021', '45', 14800000, 1184000, 15984000, '- Số tài khoản: 111 Tại Ngân hàng A', 'KHÁCH HÀNG'].every(x => a.includes(x)), 'Trang cước: ' + a.join('|')); ok(!a.includes('BKEU0000004') && !a.includes('PHÍ NÂNG') && !a.includes('Seal'), 'Trang cước không lẫn chi hộ / cont rỗng');
+      ok(['BẢNG CHI HỘ VẬN CHUYỂN THÁNG 12 NĂM 2021', 'TMG/KT CHHDS', 'Seal', 'EMC1', '261289', '336804', 1881000, 755000, 2636000, '- Tên người thụ hưởng: Người Nhận', '- Số tài khoản: 222', 'Tại Ngân hàng B'].every(x => b.includes(x)), 'Trang chi hộ: ' + b.join('|')); ok(!b.includes('BKEU0000003') && !b.includes(6200000), 'Chi hộ không lẫn cước'); ok(c.includes('BKEU0000004') && c.includes(2376000) && !c.includes('Địa điểm đóng hàng'), 'Trang rỗng');
+      const H = WA.document.createElement('div'); H.innerHTML = WA.TMG_BK.html(inv); const pg = [...H.querySelectorAll('.bkp')]; eq(pg.length, 3); pg.forEach(p => { const w = [...p.querySelectorAll('tbody tr, tfoot tr')].map(r => [...r.cells].reduce((s, c) => s + c.colSpan, 0)); ok(new Set(w).size === 1, 'Lệch cột ' + w); }); ok(/15\.984\.000/.test(pg[0].textContent) && /2\.636\.000/.test(pg[1].textContent) && !/lương|dầu|lời/i.test(H.textContent), 'Bản in');
+      os.forEach(o => SA.remove('order', o.id)); SA.remove('vehicle', v.id); SA.remove('customer', cu.id); SA.saveSettings(Object.assign({ company_en: '', email: '' }, old)); ok(!A.errors.length, A.errors.join('\n'));
     });
 
     await t('Xoá đề nghị trên App: chưa duyệt tự xoá, đã duyệt phải xin văn phòng, đều có nhật ký', async () => {

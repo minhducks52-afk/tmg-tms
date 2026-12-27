@@ -70,7 +70,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
    Hoặc nhập từng đơn ở *Vận hành → Đơn hàng & chuyến xe → Thêm mới* (form chia nhóm: Đơn hàng, Tuyến đường, Cước, Chi hộ).
 2. **Tự động**: đơn *Hoàn thành* có cước → **Doanh thu cước** (cước + neo cont + lưu bãi + phụ phí, gồm VAT). Phí nâng / hạ / cược → mục **Chi hộ** (kèm số HĐ của cảng). Sửa đơn thì doanh thu và chi hộ tự cập nhật.
 3. **Bảng kê**: *Doanh thu & Chi phí → Bảng kê → Tạo bảng kê gửi khách*: chọn khách + tháng (có thể lọc theo booking). Đơn đã nằm trong bảng kê khác tự bỏ qua.
-4. **Xuất Excel**: bấm biểu tượng tải ở dòng bảng kê → file .xlsx 2 sheet **bảng kê** (cước, VAT, tổng tiền XHĐ) và **chi hộ** (phí nâng/hạ, số HĐ) theo mẫu TMG, có logo, công thức, vùng in A4 ngang; cột "Diễn giải xuất hóa đơn" nằm ngoài vùng in để copy khi xuất hóa đơn điện tử.
+4. **Xuất Excel**: bấm biểu tượng tải ở dòng bảng kê → file .xlsx tách trang **BK** (cước, VAT, tổng tiền XHĐ) và **CH** (phí nâng/hạ, số HĐ, seal), cont rỗng ở cặp trang riêng, theo mẫu TMG, có logo, công thức, vùng in A4 ngang; cột "Diễn giải xuất hóa đơn" nằm ngoài vùng in để copy khi xuất hóa đơn điện tử.
 5. Nhập **Số hóa đơn** vào bảng kê → các doanh thu / chi hộ của bảng kê mang số đó → theo dõi tại *Công nợ & thanh toán*.
 
 Thông tin in trên bảng kê lấy từ *Thiết lập công ty*: tên, địa chỉ, email, điện thoại, tài khoản nhận cước, **người thụ hưởng + tài khoản nhận chi hộ** (nếu khác), **logo**. Địa chỉ, MST của khách lấy từ danh mục *Khách hàng*.

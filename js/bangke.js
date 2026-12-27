@@ -59,16 +59,16 @@
       const freight = num(o.freight), anchor = num(o.anchor_fee), storage = num(o.storage_fee), extra = num(o.extra_fee);
       const base = freight + anchor + storage + extra, vat = Math.round(base * rate);
       const pick = loc(o.pickup_location), drop = loc(o.drop_location), ch = chihoOfOrder(o);
-      const big = /40|45/.test(o.cont_size || '');
+      const is45 = /45/.test(o.cont_size || ''), big = is45 || /40/.test(o.cont_size || '');
       return {
-        no: i + 1, id: o.id, cont: o.order_no || '', booking: o.booking || '', plate, date: dOf(o), s20: o.cont_size && !big ? 1 : 0, s40: big || !o.cont_size ? 1 : 0,
+        no: i + 1, id: o.id, cont: o.order_no || '', booking: o.booking || '', plate, date: dOf(o), s20: o.cont_size && !big ? 1 : 0, s40: (big && !is45) || !o.cont_size ? 1 : 0, s45: is45 ? 1 : 0, seal: o.seal_no || '', move: o.move_type || '', empty: isEmptyRun(o),
         pick, place: o.stuff_place || '', drop, freight, anchor, storage, extra, base, vat, total: base + vat, note: '',
         desc: `Cước vận chuyển tuyến: lấy ${o.move_type === 'Rỗng' ? 'rỗng ' : ''}tại: ${pick}${o.stuff_place ? ', đóng/rút hàng tại: ' + o.stuff_place : ''}, hạ tại: ${drop}, số cont ${o.order_no || ''}, biển kiểm soát: ${plate}`,
         ch
       };
     });
     const sum = k => list.reduce((s, r) => s + (typeof k === 'function' ? k(r) : r[k]), 0);
-    const t = { n20: sum('s20'), n40: sum('s40'), freight: sum('freight'), anchor: sum('anchor'), storage: sum('storage'), extra: sum('extra'), vat: sum('vat'), total: sum('total'),
+    const t = { n20: sum('s20'), n40: sum('s40'), n45: sum('s45'), freight: sum('freight'), anchor: sum('anchor'), storage: sum('storage'), extra: sum('extra'), vat: sum('vat'), total: sum('total'),
       lift: sum(r => r.ch.lift), drop: sum(r => r.ch.drop), dep: sum(r => r.ch.dep), chiho: sum(r => r.ch.total) };
     const has = { place: list.some(r => r.place), anchor: t.anchor > 0, storage: t.storage > 0, extra: t.extra > 0, dep: t.dep > 0, chiho: t.chiho > 0 };
     return { list, t, has, rate };
@@ -85,123 +85,86 @@
     return f ? `THÁNG ${f.slice(5, 7)} NĂM ${f.slice(0, 4)}` : '';
   }
 
-  /* ---------- Excel ---------- */
+  /* ---------- Khuôn bảng kê gửi khách (theo mẫu Excel TMG đang dùng) ----------
+     pages(inv): danh sách trang, Excel và bản xem / in đều dựng từ đây nên luôn giống nhau.
+     Tách riêng tiền cước (BK) và chi hộ (CH); cont trả rỗng / lấy rỗng nằm ở cặp trang riêng, không có cột nơi đóng hàng. */
+  const isEmptyRun = o => o.move_type === 'Rỗng' || /trả rỗng|lấy rỗng/i.test(o.stuff_place || '');
+  function pages(inv) {
+    const set = S().settings(), cust = S().get('customer', inv.customer_id) || {}, all = rows(inv), pct = Math.round(all.rate * 100), per = periodText(inv, all.list);
+    const co = set.company || 'CÔNG TY TNHH TMG LOGISTICS', short = String(cust.short_name || '').trim().toUpperCase(), ref = String(cust.bk_ref || '').trim(), out = [];
+    const head = { name: set.company_en || co, lines: [set.address, set.email, set.phone ? 'Phone: ' + set.phone : ''], to: ['KÍNH GỬI: ' + String(cust.inv_name || cust.name || '').toUpperCase(), 'Địa chỉ: ' + (cust.address || ''), 'MST: ' + (cust.tax_code || '')] };
+    [['', all.list.filter(r => !r.empty)], ['RỖNG', all.list.filter(r => r.empty)]].forEach(([tag, list]) => {
+      if (!list.length) return;
+      const sum = k => list.reduce((s, r) => s + num(r[k]), 0), any = k => list.some(r => r[k]), name = t => (short ? [tag, short.slice(0, 20), t] : [t === 'BK' ? 'BẢNG KÊ' : 'CHI HỘ', tag]).filter(Boolean).join(' ');
+      const lead = seal => [{ k: 'no', h: 'Số', w: 6.8, t: 'int' }, { k: 'cont', h: 'Số Container', w: 21.6 }, { k: 'booking', h: 'Booking', w: 24 }].concat(seal ? [{ k: 'seal', h: 'Seal', w: 15.3 }] : [], [{ k: 'plate', h: 'Số xe', w: 16.4 }, { k: 'date', h: 'Ngày vận chuyển', w: 14.8, t: 'date' }],
+        [['20', 's20'], ['40', 's40']].concat(any('s45') ? [['45', 's45']] : []).map(([h, k]) => ({ k, h, g: 'CONT', w: 7.4, t: 'int', sum: 1 })),
+        [{ k: 'pick', h: 'CẢNG NÂNG\n(Pick up)', g: 'Tuyến đường', w: tag ? 30.3 : 22 }], tag ? [] : [{ k: 'place', h: list.some(r => r.move === 'Nhập') ? 'Địa điểm đóng/ rút hàng' : 'Địa điểm đóng hàng', g: 'Tuyến đường', w: 32 }], [{ k: 'drop', h: 'Cảng Hạ\n(Drop-off)', g: 'Tuyến đường', w: tag ? 30.3 : 34 }]);
+      out.push({ type: 'bk', name: name('BK'), title: 'BẢNG KÊ CƯỚC VẬN CHUYỂN ' + per, ref: ref && [ref, 'HDS', inv.invoice_no].filter(Boolean).join(' '), head, rows: list.map((r, i) => Object.assign({}, r, { no: i + 1 })), desc: r => r.desc,
+        cols: lead(false).concat([{ k: 'freight', h: 'Cước Vận Chuyển\n( Chưa VAT )', w: 17.8, t: 'money', sum: 1, f: 'hW', add: 1 }], any('anchor') ? [{ k: 'anchor', h: 'Neo cont', w: 14, t: 'money', sum: 1, f: 'hR', add: 1 }] : [], any('storage') ? [{ k: 'storage', h: 'Lưu bãi', w: 14, t: 'money', sum: 1, f: 'hW', add: 1 }] : [], any('extra') ? [{ k: 'extra', h: 'Phí phát sinh', w: 14, t: 'money', sum: 1, f: 'hW', add: 1 }] : [],
+          [{ k: 'vat', h: `Thuế VAT\n( ${pct}%)`, w: 14, t: 'money', sum: 1, f: 'hW', vat: all.rate }, { k: 'total', h: 'Tổng tiền XHĐ\nTotal Amount', w: 19.2, t: 'money', sum: 1, f: 'hWi', tot: 1 }, { k: 'note', h: 'Ghi chú', w: 14, t: 'left', f: 'hKi' }]),
+        label: 'Tổng phí xuất HĐ cần TT:', total: sum('total'), pay: ['- Đơn vị thụ hưởng: ' + co].concat(set.bank ? ['- Số tài khoản: ' + set.bank] : []), sign: co });
+      const chl = list.filter(r => r.ch.total > 0).map((r, i) => Object.assign({}, r, { no: i + 1, lift: r.ch.lift, liftInv: r.ch.liftInv, dropFee: r.ch.drop, dropInv: r.ch.dropInv, dep: r.ch.dep, total: r.ch.total, note: r.ch.note || '' }));
+      if (!chl.length) return;
+      const acc = String(set.chiho_bank || set.bank || ''), cut = /^(.*?)\s+(tại\s.+)$/i.exec(acc), P = 'Phí Chi Hộ\nĐã bao gồm VAT', fee = (k, h) => ({ k, h, g: P, w: 15.2, t: 'money', sum: 1, add: 1 }), invc = k => ({ k, h: 'SỐ HĐ', g: P, w: 13, f: 'sR' });
+      out.push({ type: 'ch', name: name('CH'), title: 'BẢNG CHI HỘ VẬN CHUYỂN ' + per, ref: ref && ref + ' CHHDS', head, rows: chl, desc: r => r.desc.replace('Cước vận chuyển tuyến', 'Chi hộ nâng/hạ tuyến'),
+        cols: lead(!tag).concat([fee('lift', 'PHÍ NÂNG'), invc('liftInv'), fee('dropFee', 'PHÍ HẠ'), invc('dropInv')], chl.some(r => r.dep) ? [fee('dep', 'CƯỢC / KHÁC')] : [], [{ k: 'total', h: 'Tổng tiền XHĐ\nTotal Amount', w: 19.2, t: 'money', sum: 1, f: 'hWi', tot: 1 }, { k: 'note', h: 'Ghi chú', w: 16, t: 'left', f: 'hWi' }]),
+        label: 'Tổng phí chi hộ cần TT:', total: chl.reduce((s, r) => s + r.total, 0), pay: [set.chiho_payee ? '- Tên người thụ hưởng: ' + set.chiho_payee : '- Đơn vị thụ hưởng: ' + co].concat(acc ? ['- Số tài khoản: ' + (cut ? cut[1] : acc)] : [], cut ? [cut[2]] : []), sign: co });
+    });
+    return out;
+  }
+
   function excel(inv) {
-    const X = global.TMG_XLSX, set = S().settings(), cust = S().get('customer', inv.customer_id) || {};
-    const { list, t, has, rate } = rows(inv);
-    const per = periodText(inv, list), vatPct = Math.round(rate * 100);
-    const logo = () => { const im = X.imageFrom(set.logo, 92); if (im) Object.assign(im, { col: 0, row: 0, dx: 6, dy: 4 }); return im; };
-    const header = (sh, lastCol, title, withTax) => {
-      sh.image = logo();
-      sh.merge(2, 1, lastCol, 1, set.company || 'CÔNG TY TNHH TMG LOGISTICS', 'company');
-      let r = 2;
-      if (withTax && set.tax_code) sh.merge(2, r++, lastCol, r - 1, 'MST: ' + set.tax_code, 'bold');
-      if (set.address) sh.merge(2, r++, lastCol, r - 1, set.address, 'small');
-      const ct = [set.email, set.phone ? 'Phone: ' + set.phone : ''].filter(Boolean).join('   ·   ');
-      if (ct) sh.merge(2, r++, lastCol, r - 1, ct, 'small');
-      sh.height(6, 26).merge(0, 6, lastCol, 6, title + ' ' + per, 'title');
-      sh.merge(1, 8, lastCol, 8, 'KÍNH GỬI: ' + String(cust.name || '').toUpperCase(), 'bold');
-      sh.merge(1, 9, lastCol, 9, 'Địa chỉ: ' + (cust.address || ''), 'def');
-      sh.merge(1, 10, lastCol, 10, 'MST: ' + (cust.tax_code || ''), 'def');
-    };
-    // Cột chung A..G (+ tuyến đường)
-    const common = (sh, c0) => {
-      const H = 12;
-      [['Số', 0], ['Số Container', 1], ['Booking', 2], ['Số xe', 3], ['Ngày vận chuyển', 4]].forEach(([l, c]) => sh.merge(c, H, c, H + 2, l, 'th'));
-      sh.merge(5, H, 6, H + 1, 'CONT', 'th').set(5, H + 2, '20', 'th').set(6, H + 2, '40', 'th');
-      const route = [['CẢNG NÂNG\n(Pick up)', 'pick']].concat(has.place ? [['Địa điểm đóng/ rút hàng', 'place']] : []).concat([['Cảng Hạ\n(Drop-off)', 'drop']]);
-      sh.merge(c0, H, c0 + route.length - 1, H, 'Tuyến đường', 'th');
-      route.forEach(([l], i) => sh.merge(c0 + i, H + 1, c0 + i, H + 2, l, 'th'));
-      return route;
-    };
-    const rowCommon = (sh, r, x, c0, route) => {
-      sh.set(0, r, x.no, 'int').set(1, r, x.cont, 'td').set(2, r, x.booking, 'td').set(3, r, x.plate, 'td');
-      const sd = X.serial(x.date); sh.set(4, r, sd == null ? '' : sd, 'date');
-      sh.set(5, r, x.s20 || '', 'int').set(6, r, x.s40 || '', 'int');
-      route.forEach(([, k], i) => sh.set(c0 + i, r, x[k], 'td'));
-    };
-    const footer = (sh, r, lastCol, label, total, payee, bank, sign) => {
-      sh.merge(0, r, 1, r, label, 'bold').set(2, r, total, 'boldMoney').merge(3, r, 5, r, '(Đã gồm thuế GTGT)', 'italic');
-      r += 2;
-      sh.merge(0, r++, lastCol, r - 1, 'Đề nghị quý công ty thanh toán cho công ty chúng tôi số tiền nêu trên bằng chuyển khoản.', 'nowrap');
-      if (payee) sh.merge(0, r++, lastCol, r - 1, payee, 'nowrap');
-      if (bank) sh.merge(0, r++, lastCol, r - 1, '- Số tài khoản: ' + bank, 'nowrap');
-      r += 1;
-      sh.merge(1, r, 4, r, 'XÁC NHẬN CỦA KHÁCH HÀNG', 'center').merge(Math.max(7, lastCol - 3), r, lastCol, r, sign, 'center');
-      sh.printArea = 'A1:' + X.colName(lastCol) + (r + 6); // chừa chỗ ký tên; cột diễn giải nằm ngoài vùng in
-    };
-    const sheets = [];
-
-    // Sheet 1: bảng kê cước
-    {
-      const sh = X.Sheet('bảng kê'), c0 = 7, H = 12, first = H + 3;
-      const route = common(sh, c0);
-      let c = c0 + route.length;
-      const money = [['Cước Vận Chuyển\n( Chưa VAT )', 'freight', true]].concat(has.anchor ? [['Neo cont', 'anchor']] : []).concat(has.storage ? [['Lưu bãi', 'storage']] : []).concat(has.extra ? [['Phụ phí khác', 'extra']] : []);
-      const mc = money.map(([l, k]) => { sh.merge(c, H, c, H + 2, l, 'th'); return { k, c: c++ }; });
-      const cVat = c++, cTot = c++, cNote = c++, cDesc = c + 1;
-      sh.merge(cVat, H, cVat, H + 2, `Thuế VAT\n( ${vatPct}%)`, 'th').merge(cTot, H, cTot, H + 2, 'Tổng tiền XHĐ\nTotal Amount', 'th').merge(cNote, H, cNote, H + 2, 'Ghi chú', 'th');
-      sh.set(cDesc, H + 2, 'Diễn giải xuất hóa đơn', 'bold');
-      header(sh, cNote, 'BẢNG KÊ CƯỚC VẬN CHUYỂN', false);
-      const A = X.colName, m1 = A(mc[0].c), mN = A(mc[mc.length - 1].c);
-      list.forEach((x, i) => {
-        const r = first + i; rowCommon(sh, r, x, c0, route);
-        mc.forEach(({ k, c }) => sh.set(c, r, x[k] || '', 'money'));
-        sh.set(cVat, r, x.vat, 'money', `ROUND(SUM(${m1}${r}:${mN}${r})*${rate},0)`).set(cTot, r, x.total, 'money', `SUM(${m1}${r}:${A(cVat)}${r})`).set(cNote, r, x.note, 'tdl');
-        sh.set(cDesc, r, x.desc, 'nowrap');
+    const X = global.TMG_XLSX, set = S().settings(), A = X.colName, H = 13, first = H + 3;
+    return X.build(pages(inv).map(p => {
+      const sh = X.Sheet(p.name), C = p.cols, L = C.length - 1, bk = p.type === 'bk', q = bk ? 'g_' : 'n_', b = bk ? '' : 'b';
+      const im = X.imageFrom(set.logo, 118); if (im) sh.image = Object.assign(im, { col: 0, row: 0, dx: 12, dy: 2 });
+      sh.merge(2, 1, 11, 1, p.head.name, 'coN' + b); p.head.lines.forEach((t, i) => { if (t) sh.merge(2, 2 + i, 11, 2 + i, t, i === 1 ? 'coL' : 'coS' + b); });
+      sh.merge(0, 6, L, 6, p.title, 'bkTitle').merge(0, 7, L, 7, p.ref || '', 'bkRef'); p.head.to.forEach((t, i) => sh.merge(1, 9 + i, 8, 9 + i, t, 'bkTo'));
+      for (let c = 0; c <= L; c++) {
+        const x = C[c], big = x.f || (bk ? 'h' : 'hW');
+        if (!x.g) { sh.merge(c, H, c, H + 2, x.h, q + big); continue; }
+        if (!c || C[c - 1].g !== x.g) { let e = c; while (e < L && C[e + 1].g === x.g) e++; sh.merge(c, H, e, x.g === 'CONT' ? H + 1 : H, x.g, q + (x.g === 'Tuyến đường' ? 'hR' : bk ? 'h' : 'hW')); }
+        if (x.g === 'CONT') sh.set(c, H + 2, x.h, q + (bk ? 's' : 'sW')); else sh.merge(c, H + 1, c, H + 2, x.h, q + (x.f || (x.g === 'Tuyến đường' ? (bk ? 'h' : 'hW') : 'sW')));
+      }
+      const ST = { int: 'bInt', date: 'bDate', money: 'bMoney', left: 'bLeft' }, adds = C.map((x, c) => x.add ? c : -1).filter(c => c >= 0), vc = C.findIndex(x => x.vat != null), last = first + p.rows.length - 1, tr = last + 1;
+      p.rows.forEach((r, i) => {
+        const n = first + i; sh.height(n, 29.55);
+        C.forEach((x, c) => { const v = r[x.k], sumF = adds.map(k => A(k) + n).join('+'); sh.set(c, n, x.t === 'date' ? (X.serial(v) ?? '') : v || '', ST[x.t] || 'bTxt', x.vat != null ? `ROUND((${sumF})*${x.vat},0)` : x.tot ? sumF + (vc >= 0 ? '+' + A(vc) + n : '') : ''); });
+        sh.set(L + 2, n, p.desc(r), 'nowrap');
       });
-      const last = first + list.length - 1, tr = last + 1;
-      sh.merge(0, tr, 4, tr, 'TỔNG CỘNG', 'tot');
-      [[5, t.n20], [6, t.n40]].forEach(([cc, v]) => sh.set(cc, tr, v, 'totInt', list.length ? `SUM(${A(cc)}${first}:${A(cc)}${last})` : ''));
-      route.forEach((_, i) => sh.set(c0 + i, tr, '', 'tot'));
-      const tv = { freight: t.freight, anchor: t.anchor, storage: t.storage, extra: t.extra };
-      mc.forEach(({ k, c }) => sh.set(c, tr, tv[k], 'totMoney', list.length ? `SUM(${A(c)}${first}:${A(c)}${last})` : ''));
-      sh.set(cVat, tr, t.vat, 'totMoney', list.length ? `SUM(${A(cVat)}${first}:${A(cVat)}${last})` : '').set(cTot, tr, t.total, 'totMoney', list.length ? `SUM(${A(cTot)}${first}:${A(cTot)}${last})` : '').set(cNote, tr, '', 'tot');
-      footer(sh, tr + 2, cNote, 'Tổng phí xuất HĐ cần TT:', t.total, '- Đơn vị thụ hưởng: ' + (set.company || 'CÔNG TY TNHH TMG LOGISTICS'), set.bank, set.company || 'CÔNG TY TNHH TMG LOGISTICS');
-      sh.set(2, tr + 2, t.total, 'boldMoney', `${A(cTot)}${tr}`);
-      sh.cols = [7, 17, 18, 12.5, 12.5, 6, 6].concat(route.map(([, k]) => k === 'place' ? 40 : 24)).concat(mc.map(() => 15)).concat([14, 17, 18, 3, 60]);
-      sh.height(H, 22).height(H + 1, 30);
-      sheets.push(sh);
-    }
+      sh.set(L + 2, H + 2, 'Diễn giải xuất hóa đơn (ngoài vùng in)', 'bold');
+      const c0 = C.findIndex(x => x.sum); sh.merge(0, tr, c0 - 1, tr, 'TỔNG CỘNG', 'bTotL').height(tr, 29.55);
+      C.forEach((x, c) => { if (c >= c0) sh.set(c, tr, x.sum ? p.rows.reduce((s, r) => s + num(r[x.k]), 0) : '', !x.sum ? 'bTotE' : x.t === 'int' ? 'bTotI' : x.tot ? 'bTotX' : 'bTotM', x.sum ? `SUM(${A(c)}${first}:${A(c)}${last})` : ''); });
+      let r = tr + 2; const y = bk ? 'payB' : 'payBy';
+      sh.merge(0, r, 1, r, p.label, 'payI').set(2, r, p.total, 'payX', A(C.findIndex(x => x.tot)) + tr).merge(3, r, 5, r, '(Đã gồm thuế GTGT)', 'payI').height(r, 21); r++;
+      sh.set(0, r++, 'Đề nghị quý công ty thanh toán cho công ty chúng tôi số tiền nêu trên bằng chuyển khoản.', 'payT');
+      p.pay.forEach((t, i) => sh.height(r, 21).merge(0, r, bk ? 6 : 4, r++, t, !bk && i === 2 ? 'payIy' : y));
+      r++; sh.merge(1, r, 4, r, p.sign, 'sign').merge(Math.max(7, L - 4), r, L, r, 'KHÁCH HÀNG', 'sign').height(r, 21);
+      sh.printArea = 'A1:' + A(L) + (r + 7); // chừa chỗ ký tên, đóng dấu
+      sh.cols = C.map(x => x.w).concat([3, 60]); [1, 2, 3, 4].forEach(n => sh.height(n, 18)); sh.height(5, 22).height(6, 33).height(7, 18).height(H, 36.75).height(H + 1, 21).height(H + 2, 21);
+      return sh;
+    }));
+  }
 
-    // Sheet 2: chi hộ (chỉ các cont có chi hộ)
-    if (has.chiho) {
-      const sh = X.Sheet('chi hộ'), c0 = 7, H = 12, first = H + 3;
-      const route = common(sh, c0);
-      let c = c0 + route.length;
-      const cols = [['PHÍ NÂNG', 'lift', 'money'], ['SỐ HĐ', 'liftInv', 'td'], ['PHÍ HẠ', 'drop', 'money'], ['SỐ HĐ', 'dropInv', 'td']].concat(has.dep ? [['CƯỢC / KHÁC', 'dep', 'money']] : []);
-      sh.merge(c, H, c + cols.length - 1, H, 'Phí Chi Hộ\nĐã bao gồm VAT', 'th');
-      const cc = cols.map(([l, k, st]) => { sh.merge(c, H + 1, c, H + 2, l, 'th'); return { k, st, c: c++ }; });
-      const cTot = c++, cNote = c++, cDesc = c + 1;
-      sh.merge(cTot, H, cTot, H + 2, 'Tổng phí chi hộ', 'th').merge(cNote, H, cNote, H + 2, 'Ghi chú', 'th');
-      sh.set(cDesc, H + 2, 'Diễn giải', 'bold');
-      header(sh, cNote, 'BẢNG CHI HỘ', true);
-      const A = X.colName, moneyCols = cc.filter(x => x.st === 'money');
-      const chl = list.filter(x => x.ch.total > 0).map((x, i) => Object.assign({}, x, { no: i + 1 }));
-      chl.forEach((x, i) => {
-        const r = first + i; rowCommon(sh, r, x, c0, route);
-        cc.forEach(({ k, st, c }) => sh.set(c, r, x.ch[k] || '', st));
-        sh.set(cTot, r, x.ch.total, 'money', moneyCols.map(m => A(m.c) + r).join('+')).set(cNote, r, x.ch.note || '', 'tdl');
-        sh.set(cDesc, r, x.desc.replace('Cước vận chuyển tuyến', 'Chi hộ nâng/hạ tuyến'), 'nowrap');
+  // Bản xem trước / in / lưu PDF: cùng khuôn với file Excel
+  const PAPER_CSS = `.bkp{font-family:"Times New Roman",Tinos,serif;color:#000;background:#fff;padding:14px;min-width:980px;font-size:12px;line-height:1.3}.bkp+.bkp{margin-top:18px;border-top:2px dashed #cbd5e1}.bkp .co{display:flex;gap:16px;align-items:flex-start;font:italic 13px Arial,sans-serif;min-height:74px}.bkp .co img{height:92px}.bkp.ch .co{color:#2e75b6}.bkp .co u{color:#0563c1}.bkp h2{font:bold 22px Arial,sans-serif;text-align:center;margin:4px 0 2px}.bkp .rf{text-align:center;min-height:16px}.bkp .to{margin:8px 0 10px 24px}.bkp table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.3}.bkp th,.bkp td{border:1px solid #000;padding:5px 4px;text-align:center;white-space:pre-line}.bkp th{background:#a9d08e;font-size:12px}.bkp.ch th{background:#8497b0;color:#fff}.bkp th.hW,.bkp th.hWi,.bkp th.sW{color:#fff}.bkp th.hWi,.bkp th.hKi{font-style:italic}.bkp th.hR,.bkp th.sR,.bkp .tl{color:#c00000}.bkp .m{text-align:right;white-space:nowrap}.bkp td.l{text-align:left}.bkp tfoot td{font-weight:bold}.bkp .x{color:#f00}.bkp .pay{margin-top:12px;font-size:14px}.bkp .pay i{font-weight:bold}.bkp .pb{font-weight:bold;padding:1px 0}.bkp.ch .pb{background:#fff2cc;max-width:480px}.bkp .sg{display:flex;justify-content:space-between;font-weight:bold;font-size:15px;margin:18px 90px 90px}@media print{.bkp{padding:0 3px;min-width:0}.bkp table{font-size:11px}.bkp th{font-size:10.5px}.bkp thead{display:table-header-group}.bkp tr,.bkp .pay,.bkp .sg{break-inside:avoid}.bkp .sg{margin-bottom:60px}.bkp+.bkp{margin:0;border:0;break-before:page}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}`;
+  function html(inv) {
+    const e = U.esc, m = v => num(v) ? U.money(v) : '', logo = S().settings().logo, big = p => p.type === 'bk' ? 'h' : 'hW';
+    return `<style>${PAPER_CSS}</style>` + pages(inv).map(p => {
+      const C = p.cols, bk = p.type === 'bk', r1 = [], r2 = [], r3 = [];
+      C.forEach((x, c) => {
+        if (!x.g) return r1.push(`<th rowspan="3" class="${x.f || big(p)}">${e(x.h)}</th>`);
+        if (!c || C[c - 1].g !== x.g) { const n = C.filter(y => y.g === x.g).length; r1.push(`<th colspan="${n}" rowspan="${x.g === 'CONT' ? 2 : 1}" class="${x.g === 'Tuyến đường' ? 'hR' : big(p)}">${e(x.g)}</th>`); }
+        if (x.g === 'CONT') r3.push(`<th class="${bk ? 's' : 'sW'}">${x.h}</th>`); else r2.push(`<th rowspan="2" class="${x.f || big(p)}">${e(x.h)}</th>`);
       });
-      const last = first + chl.length - 1, tr = last + 1;
-      sh.merge(0, tr, 4, tr, 'TỔNG CỘNG', 'tot');
-      [[5, chl.reduce((s, x) => s + x.s20, 0)], [6, chl.reduce((s, x) => s + x.s40, 0)]].forEach(([k, v]) => sh.set(k, tr, v, 'totInt', `SUM(${A(k)}${first}:${A(k)}${last})`));
-      route.forEach((_, i) => sh.set(c0 + i, tr, '', 'tot'));
-      const tv = { lift: t.lift, drop: t.drop, dep: t.dep };
-      cc.forEach(({ k, st, c }) => sh.set(c, tr, st === 'money' ? tv[k] : '', st === 'money' ? 'totMoney' : 'tot', st === 'money' ? `SUM(${A(c)}${first}:${A(c)}${last})` : ''));
-      sh.set(cTot, tr, t.chiho, 'totMoney', `SUM(${A(cTot)}${first}:${A(cTot)}${last})`).set(cNote, tr, '', 'tot');
-      const payee = set.chiho_payee ? '- Tên người thụ hưởng: ' + set.chiho_payee : '- Đơn vị thụ hưởng: ' + (set.company || 'CÔNG TY TNHH TMG LOGISTICS');
-      footer(sh, tr + 2, cNote, 'Tổng phí chi hộ cần TT:', t.chiho, payee, set.chiho_bank || set.bank, set.company || 'CÔNG TY TNHH TMG LOGISTICS');
-      sh.set(2, tr + 2, t.chiho, 'boldMoney', `${A(cTot)}${tr}`);
-      sh.cols = [7, 17, 18, 12.5, 12.5, 6, 6].concat(route.map(([, k]) => k === 'place' ? 40 : 22)).concat(cc.map(x => x.st === 'money' ? 14 : 12)).concat([16, 16, 3, 60]);
-      sh.height(H, 30).height(H + 1, 22);
-      sheets.push(sh);
-    }
-    return X.build(sheets);
+      const cell = (x, v) => x.t === 'money' ? `<td class="m">${m(v)}</td>` : x.t === 'date' ? `<td>${U.date(v)}</td>` : `<td class="${x.t === 'left' ? 'l' : ''}"${['plate', 'cont'].includes(x.k) ? ' style="white-space:nowrap"' : ''}>${e(v || '')}</td>`, c0 = C.findIndex(x => x.sum), tot = x => p.rows.reduce((s, r) => s + num(r[x.k]), 0);
+      return `<div class="bkp ${p.type}"><div class="co">${logo ? `<img src="${e(logo)}" alt="">` : ''}<div><b>${e(p.head.name)}</b>${p.head.lines.map((t, i) => t ? `<br>${i === 1 ? `<u>${e(t)}</u>` : e(t)}` : '').join('')}</div></div><h2>${e(p.title)}</h2><div class="rf">${e(p.ref || '')}</div><div class="to">${p.head.to.map(e).join('<br>')}</div>
+      <table><thead><tr>${r1.join('')}</tr><tr>${r2.join('')}</tr><tr>${r3.join('')}</tr></thead><tbody>${p.rows.map(r => `<tr>${C.map(x => cell(x, r[x.k])).join('')}</tr>`).join('')}</tbody><tfoot><tr><td class="tl" colspan="${c0}">TỔNG CỘNG</td>${C.slice(c0).map(x => !x.sum ? '<td></td>' : x.t === 'int' ? `<td>${tot(x) || ''}</td>` : `<td class="m ${x.tot ? 'x' : ''}">${m(tot(x))}</td>`).join('')}</tr></tfoot></table>
+      <div class="pay"><i>${e(p.label)} <span class="x">${U.money(p.total)}</span> (Đã gồm thuế GTGT)</i><br>Đề nghị quý công ty thanh toán cho công ty chúng tôi số tiền nêu trên bằng chuyển khoản.${p.pay.map(t => `<div class="pb">${e(t)}</div>`).join('')}</div><div class="sg"><span>${e(p.sign)}</span><span>KHÁCH HÀNG</span></div></div>`;
+    }).join('');
   }
   function fileName(inv) {
-    const cust = (S().get('customer', inv.customer_id) || {}).name || 'khach';
+    const cr = S().get('customer', inv.customer_id) || {}, cust = cr.short_name || cr.name || 'khach';
     const short = nameKey(cust).replace(/cong ty|co phan|tnhh|cp /g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
     return `Bang-ke-${short || 'khach'}-${(inv.booking || inv.code || '').replace(/[^A-Za-z0-9]+/g, '')}-${(inv.from || inv.to || U.today()).slice(0, 7)}.xlsx`;
   }
@@ -354,5 +317,5 @@
     return n;
   }
 
-  global.TMG_BK = { rows, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, custDoc, stampInvoiceNo, plateKey, nameKey };
+  global.TMG_BK = { rows, pages, html, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, custDoc, stampInvoiceNo, plateKey, nameKey };
 })(window);

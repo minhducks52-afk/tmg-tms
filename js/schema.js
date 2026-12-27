@@ -20,7 +20,7 @@
     f('status', 'Trạng thái', 'select', { options: ['Khởi tạo', 'Sẵn sàng', 'Chờ tài xế xác nhận', 'Chờ nhận hàng', 'Đang vận chuyển', 'Hoàn thành', 'Hủy'], def: 'Khởi tạo', badge: true }),
     f('name', 'Tên đơn hàng', 'text', { hint: 'Tài xế thấy tên này trên App' }),
     f('order_no', 'Số container / số đơn', 'text', { required: true, optional: r => !!r.name, hint: 'VD: EISU8359506. Đơn đã có tên thì để trống được, tài xế nhập sau trên App' }),
-    refCustomer({ required: true }),
+    refCustomer({ required: true }), f('seal_no', 'Số seal', 'text', { list: false, hint: 'Hiện trên bảng chi hộ gửi khách' }),
     f('trailer_no', 'Số rơ moóc', 'text', { list: false }),
     refVehicle(), refDriver(),
     f('pickup_location', 'Điểm 1: lấy rỗng / lấy hàng', 'ref', { ref: 'location' }),
@@ -64,12 +64,12 @@
     icon: 'order', rowActions: ['giveDriver', 'setFreight', 'setFuel', 'tripApprove', 'tripSettle'], headerActions: ['looseTrips', 'quickDriver', 'quickOrders'],
     note: 'Tạo đơn nhanh → tài xế chạy → chạy xong bấm "Nhập cước". Đơn "Hoàn thành" có cước sẽ tự ghi doanh thu; phí nâng / hạ / cược tự vào mục Chi hộ. Cuối tháng vào Bảng kê → "Tạo bảng kê" → xuất Excel gửi khách.',
     sections: [
-      ['Đơn hàng', ['name', 'code', 'status', 'order_no', 'customer_id', 'booking', 'cont_size', 'move_type', 'vehicle_id', 'driver_id', 'trailer_no', 'goods_type', 'weight']],
+      ['Đơn hàng', ['name', 'code', 'status', 'order_no', 'seal_no', 'customer_id', 'booking', 'cont_size', 'move_type', 'vehicle_id', 'driver_id', 'trailer_no', 'goods_type', 'weight']],
       ['Tuyến đường & ngày', ['pickup_location', 'stuff_place', 'drop_location', 'pickup_date', 'drop_date', 'driver_note', 'accepted_by', 'accepted_at']],
       ['Cước vận chuyển (doanh thu, chưa VAT)', ['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue']],
       ['Chi hộ (khách trả lại, gồm VAT)', ['lift_fee', 'lift_inv', 'drop_fee', 'drop_inv', 'deposit']],
       ['Dầu tính cho chuyến (đối chiếu)', ['fuel_l', 'fuel_price', 'fuel_cost']],
-      ['Lương tài xế', ['trip_wage']],
+      ['Lương tài xế, thuê xe', ['trip_wage', 'hire_cost']],
       ['Hóa đơn & ghi chú', ['invoice_ref', 'invoice_date', 'note']]
     ]
   });
@@ -344,7 +344,10 @@
     f('code', 'Mã khách hàng', 'code', { prefix: 'KH' }), f('name', 'Tên khách hàng', 'text', { required: true }),
     f('group_id', 'Nhóm khách hàng', 'ref', { ref: 'customer_group' }), f('phone', 'Số điện thoại'),
     f('type', 'Loại khách hàng', 'select', { options: ['Khách hàng doanh nghiệp', 'Khách hàng cá nhân'], def: 'Khách hàng doanh nghiệp' }),
-    f('tax_code', 'MST'), f('address', 'Địa chỉ', 'text', { list: false }), f('debt_days', 'Hạn công nợ (ngày)', 'num', { list: false })
+    f('tax_code', 'MST'), f('address', 'Địa chỉ', 'text', { list: false }), f('debt_days', 'Hạn công nợ (ngày)', 'num', { list: false }),
+    f('inv_name', 'Tên công ty trên bảng kê', 'text', { list: false, hint: 'Tên đầy đủ trên hoá đơn, in ở dòng KÍNH GỬI. Để trống = tên khách hàng' }),
+    f('short_name', 'Tên viết tắt', 'text', { list: false, hint: 'Đặt tên trang và tên file bảng kê. VD: DOHACO' }),
+    f('bk_ref', 'Ký hiệu bảng kê', 'text', { list: false, hint: 'In dưới tiêu đề. VD: TMG/ABC thì ra TMG/ABC HDS' })
   ]);
   def('project', 'Dự án', 'Khách hàng', [f('name', 'Tên dự án', 'text', { required: true }), refCustomer(), f('from', 'Từ ngày', 'date'), f('to', 'Đến ngày', 'date'), f('note', 'Ghi chú')]);
   def('contract', 'Hợp đồng', 'Khách hàng', [f('code', 'Số hợp đồng', 'text', { required: true }), refCustomer(), f('type', 'Loại hợp đồng', 'select', { options: ['Hợp đồng nguyên tắc', 'Hợp đồng chuyến', 'Hợp đồng thuê xe'] }), f('sign_date', 'Ngày ký', 'date'), f('exp_date', 'Ngày hết hạn', 'date'), f('value', 'Giá trị', 'money'), f('file', 'File scan', 'image', { list: false })]);
