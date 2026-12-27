@@ -55,7 +55,7 @@
   // Nhập cước, doanh thu, lương chuyến: Kế toán, Quản trị viên hoặc người được cấp quyền (máy chủ cũng chặn)
   const canPrice = () => { if (canApprove()) return true; const s = session(); if (!s) return false; return CLOUD ? s.role === 'dispatcher' && !!s.can_price : (myRole() || {}).price_input === 'Có'; };
   const canWage = canPrice;
-  const PRICE_FIELDS = ['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue'];
+  const PRICE_FIELDS = ['hire_cost', 'freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue'];
   const needPrice = (el, title) => { if (canPrice()) return false; el.innerHTML = head(title) + '<div class="card"><div class="card-b muted">Trang này có nhập giá cước: chỉ Kế toán, Quản trị viên hoặc người được cấp quyền mới dùng được. Muốn tạo đơn không cần giá cước, dùng "Tạo đơn nhanh" ở Đơn hàng &amp; chuyến xe.</div></div>'; return true; };
   const isRO = mod => mod.readonlyModule || (mod.key === 'revenue' && !canPrice()) || (['salary', 'advance_salary', 'salary_extra'].includes(mod.key) && !canApprove());
   function isFinal() { const s = session(); if (!s) return false; if (CLOUD) return s.role === 'admin'; const r = myRole(); return !!r && (r.final_approve ? r.final_approve === 'Có' : /quản trị/i.test(r.name || '')); }
@@ -290,6 +290,7 @@
     if (canPrice()) ['Chờ nhập cước', 'Chờ ghi doanh thu'].forEach(x => { const k = Store.all('order').filter(o => o.status === 'Hoàn thành' && Store.freightState(o) === x).length; if (k) n.push({ icon: 'dollar', text: `<b>${k}</b> đơn đã chạy xong, ${x.toLowerCase()}`, href: '#/m/order?f=freight_state:' + x }); });
     const pd = Store.all('cost_request').filter(r => r.del_status === Store.DEL_WAIT);
     if (pd.length) n.push({ icon: 'trash', text: `<b>${pd.length}</b> yêu cầu xoá đề nghị chi phí của tài xế`, href: pd.length === 1 ? '#/m/cost_request?id=' + pd[0].id : '#/m/cost_request?f=del_status:' + Store.DEL_WAIT });
+    if (canPrice()) { const a = Store.audit().filter(g => g.level === 'bad').reduce((s, g) => s + g.items.length, 0); if (a) n.push({ icon: 'alert', text: `<b>${a}</b> chỗ có thể thất thoát, cần kiểm tra`, href: '#/p/audit' }); }
     if (pc) n.push({ icon: 'receipt', text: `<b>${pc}</b> đề nghị chi phí chờ kế toán duyệt`, href: '#/m/cost_request?s=Chờ duyệt' });
     if (pr) n.push({ icon: 'dollar', text: `<b>${pr}</b> doanh thu chờ xác nhận`, href: '#/m/revenue?s=Chờ xác nhận' });
     if (ex) n.push({ icon: 'clock', text: `<b>${ex}</b> giấy tờ sắp/đã hết hạn`, href: '#/p/rpt_expiry' });
@@ -445,7 +446,7 @@
         const id = b.closest('tr').dataset.id; const r = Store.get(mod.key, id); const act = b.dataset.a;
         if (act === 'edit') openForm(mod, r, drawBody);
         else if (act === 'dup') duplicate(mod, r, drawBody);
-        else if (act === 'del') { if (confirm('Chuyển bản ghi này vào thùng rác? (Có thể khôi phục trong Quản trị → Thùng rác)')) { const old = Store.get(mod.key, id); Store.remove(mod.key, id); afterRemove(mod.key, old); st.sel.delete(id); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } }
+        else if (act === 'del') { const lk = lockDelete(mod.key, Store.get(mod.key, id)); if (lk) alert(lk); else if (confirm('Chuyển bản ghi này vào thùng rác? (Có thể khôi phục trong Quản trị → Thùng rác)')) { const old = Store.get(mod.key, id); Store.remove(mod.key, id); afterRemove(mod.key, old); st.sel.delete(id); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } }
         else ROW_ACTIONS[act].run(r, drawBody);
       });
     };
@@ -455,7 +456,7 @@
       const bulks = acts.filter(a => ROW_ACTIONS[a].bulk).map(a => { const b = ROW_ACTIONS[a].bulk; const n = sel.filter(b.ok).length; return n ? `<button class="btn sm ok" data-b="${a}">${ic('check')} ${esc(b.label)} (${n})</button>` : ''; }).join('');
       box.innerHTML = `<div class="bulkbar">Đã chọn ${st.sel.size}<span style="flex:1"></span>${bulks}${ro ? '' : `<button class="btn sm danger" id="bdel">${ic('trash')} Xoá</button>`}<button class="btn sm ghost" id="bx">Bỏ chọn</button></div>`;
       $$('[data-b]', box).forEach(b => b.onclick = () => { const def = ROW_ACTIONS[b.dataset.b].bulk; const list = sel.filter(def.ok); if (def.run(list) !== false) { st.sel.clear(); drawBody(); refreshBell(); } });
-      if ($('#bdel', box)) $('#bdel', box).onclick = () => { if (confirm(`Chuyển ${st.sel.size} bản ghi đã chọn vào thùng rác?`)) { st.sel.forEach(id => { const old = Store.get(mod.key, id); Store.remove(mod.key, id); afterRemove(mod.key, old); }); st.sel.clear(); toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } };
+      if ($('#bdel', box)) $('#bdel', box).onclick = () => { if (confirm(`Chuyển ${st.sel.size} bản ghi đã chọn vào thùng rác?`)) { const no = []; st.sel.forEach(id => { const old = Store.get(mod.key, id), lk = lockDelete(mod.key, old); if (lk) return no.push(lk); Store.remove(mod.key, id); afterRemove(mod.key, old); }); st.sel.clear(); if (no.length) alert(no.slice(0, 5).join('\n\n')); else toast('Đã chuyển vào thùng rác'); drawBody(); refreshBell(); } };
       $('#bx', box).onclick = () => { st.sel.clear(); drawBody(); };
     };
     $('#q').oninput = e => { st.q = e.target.value; st.page = 1; clearTimeout(e.target._t); e.target._t = setTimeout(drawBody, 200); };
@@ -511,7 +512,7 @@
     const item = x => line(`<a href="#/m/cost_request?id=${x.r.id}">${esc(x.name)}</a>`, [U.date(x.r.date), esc(x.r.code), x.r.inv_no ? 'HĐ ' + esc(x.r.inv_no) : '', x.shared ? 'chia đều các đơn chung chuyến' : ''].filter(Boolean).join(' · '), x.amount, (x.r.image ? Store.img(x.r.image, 'data-zoom alt="Chứng từ" style="width:32px;height:32px;object-fit:cover;border-radius:6px"') + ' ' : '') + chip(x.r.status));
     const own = b.rows.filter(x => !x.chiho), ch = b.rows.filter(x => x.chiho), head = t => `<tr><td colspan="3" style="background:var(--surface-2)"><b>${t}</b></td></tr>`, sum = (l, v, c = '') => `<tr><td colspan="2"><b>${l}</b></td><td ${st}><b class="${c}">${m(v)}</b></td></tr>`;
     return `<div class="sec-t">Chi phí chuyến và lời lỗ (nội bộ)</div><table class="grid" id="costBox" style="width:100%"><tbody>
-      ${head('Chi phí xe')}${own.map(item).join('')}${b.fuel ? line('Tiền dầu', esc(b.fuelSrc), b.fuel) : `<tr><td colspan="3" class="muted">Chưa tính dầu cho chuyến</td></tr>`}${canWage() && b.wage ? line('Lương chuyến tài xế', esc(Store.label('driver', o.driver_id)), b.wage) : ''}${canWage() && b.base ? line('Lương cơ bản của ngày', (n => n > 1 ? `Ngày này xe chạy ${n} chuyến, chia đều` : 'Lương tháng ÷ 26')(Store.dayTrips(o)), b.base) : ''}
+      ${head('Chi phí xe')}${own.map(item).join('')}${b.fuel ? line('Tiền dầu', esc(b.fuelSrc), b.fuel) : `<tr><td colspan="3" class="muted">Chưa tính dầu cho chuyến</td></tr>`}${b.hire ? line('Thuê xe ngoài', esc(Store.label('contractor', (Store.get('vehicle', o.vehicle_id) || {}).contractor_id) || ''), b.hire) : ''}${canWage() && b.wage ? line('Lương chuyến tài xế', esc(Store.label('driver', o.driver_id)), b.wage) : ''}${canWage() && b.base ? line('Lương cơ bản của ngày', (n => n > 1 ? `Ngày này xe chạy ${n} chuyến, chia đều` : 'Lương tháng ÷ 26')(Store.dayTrips(o)), b.base) : ''}
       ${canWage() ? sum('Tổng chi phí', b.total) + (b.rev ? sum(`Cước (${Store.revBasis() === 'Trước VAT' ? 'trước VAT' : 'gồm VAT'})`, b.rev) + sum(b.profit >= 0 ? 'Lời' : 'Lỗ', b.profit, b.profit >= 0 ? 'pos' : 'neg') : '<tr><td colspan="3" class="muted">Chưa nhập cước nên chưa tính được lời lỗ</td></tr>') : ''}
       ${ch.length ? head('Chi hộ khách (khách trả lại, không tính lời lỗ)') + ch.map(item).join('') : ''}</tbody></table>
       ${b.wait ? `<div class="hint" style="margin-top:6px">Còn ${m(b.wait)} đ chờ duyệt, chưa tính vào tổng.</div>` : ''}<div class="hint" style="margin-top:6px">Chưa gồm chi phí cố định của xe (khấu hao, bảo hiểm…); xem ở Lãi lỗ theo đầu xe.</div>`;
@@ -566,7 +567,7 @@
       $('#cd', layer).onsubmit = e => {
         e.preventDefault(); let amt = U.num(f.a.value); const err = x => { $('#cdE', layer).textContent = x; }; if (amt <= 0) return err('Nhập số tiền'); if (amt > left) return err(`Lớn hơn số còn nợ. Khách trả dư thì ghi ở Công nợ & thanh toán.`);
         const total = amt, alloc = []; items.forEach(x => { const a = Math.min(amt, x.remain); if (a > 0) { alloc.push({ t: x.t, id: x.id, a }); amt -= a; } });
-        Store.insert('customer_payment', { code: Store.nextCode('customer_payment', 'TT'), date: f.d.value || U.today(), customer_id: items[0].customer, amount: total, method: f.m.value, note: f.n.value || `Thu ${what}: ${rows.map(r => r.name).join(', ').slice(0, 200)}`, alloc, auto: 'Không' }); close(); toast(`Đã thu ${what} ${U.money(total)} đ`); after();
+        Store.insert('customer_payment', { code: Store.nextCode('customer_payment', 'TT'), date: f.d.value || U.today(), customer_id: items[0].customer, amount: total, method: f.m.value, note: f.n.value || `Thu ${what}: ${rows.map(r => r.name).join(', ').slice(0, 200)}`, alloc, auto: 'Không' }); syncInvoices(items[0].customer); close(); toast(`Đã thu ${what} ${U.money(total)} đ`); after();
       };
     });
   }
@@ -618,6 +619,7 @@
         const x = b.dataset.x; const rec = Store.get(mod.key, id);
         if (x === 'edit') { close(); openForm(mod, rec, after); }
         else if (x === 'dup') { close(); duplicate(mod, rec, after); }
+        else if (lockDelete(mod.key, rec)) alert(lockDelete(mod.key, rec));
         else if (confirm('Chuyển bản ghi này vào thùng rác?')) { Store.remove(mod.key, id); if (AFTER_SAVE[mod.key]) AFTER_SAVE[mod.key](null, rec); close(); toast('Đã chuyển vào thùng rác'); after && after(); refreshBell(); }
       });
       $$('a[href^="#"]', layer).forEach(a => a.addEventListener('click', () => close()));
@@ -1000,13 +1002,13 @@
           </div><div>
             <div class="sec-t" style="margin-top:0">2. Kế toán nhập thêm</div>${F.map(([k, l]) => inp(k, l)).join('')}
             <div class="field" style="margin-bottom:10px"><label>VAT</label><select name="vat">${['Không chịu thuế', '0%', '5%', '8%', '10%'].map(v => `<option ${v === (D.vat || '8%') ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-            ${canWage() ? inp('trip_wage', 'Lương chuyến của tài xế ' + esc(Store.label('driver', r.driver_id))) : ''}</div></div>
+            ${Store.isHired(r) || U.num(r.hire_cost) ? inp('hire_cost', 'Tiền thuê xe ngoài (trả chủ xe)') : ''}${canWage() ? inp('trip_wage', 'Lương chuyến của tài xế ' + esc(Store.label('driver', r.driver_id))) : ''}</div></div>
           <div class="dl" style="margin-top:12px"><div>Cước gồm VAT</div><div><b id="frT"></b></div><div>Chi hộ khách trả lại</div><div>${U.money(ch.total)} đ</div><div><b>Khách phải trả</b></div><div><b id="frK"></b></div><div>Chi phí chuyến (nội bộ)</div><div id="frC"></div><div><b>Lời / lỗ</b></div><div><b id="frP"></b></div></div>
           <div class="hint" style="margin-top:8px">${r.status === 'Hoàn thành' ? 'Lưu xong tự ghi sang Doanh thu và công nợ khách.' : 'Đơn chưa hoàn thành: cước được lưu lại, doanh thu ghi khi đơn hoàn thành.'}</div><div class="err" id="frE"></div></div>
           <div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">${ic('check')} Lưu</button></div></form>`, (layer, close) => {
           const form = $('#fr', layer), g = k => form.elements[k] ? U.num(form.elements[k].value) : 0, base = () => F.reduce((s, [k]) => s + g(k), 0);
-          const read = () => { const p = { vat: form.elements.vat.value }; F.forEach(([k]) => { p[k] = g(k); }); if (canWage()) p.trip_wage = g('trip_wage') || ''; return p; };
-          const calc = () => { const x = base(), t = x + Math.round(x * TMG_vatRate(form.elements.vat.value)), cost = b.cost + b.fuel + b.base + g('trip_wage'), p = (Store.revBasis() === 'Trước VAT' ? x : t) - cost, e = $('#frP', layer); $('#frT', layer).textContent = U.money(t) + ' đ'; $('#frK', layer).textContent = U.money(t + ch.total) + ' đ'; $('#frC', layer).textContent = U.money(cost) + ' đ'; e.textContent = x ? U.money(p) + ' đ' : 'Chưa nhập cước'; e.className = !x ? '' : p >= 0 ? 'pos' : 'neg'; };
+          const read = () => { const p = { vat: form.elements.vat.value }; F.forEach(([k]) => { p[k] = g(k); }); if (canWage()) p.trip_wage = g('trip_wage') || ''; if (form.elements.hire_cost) p.hire_cost = g('hire_cost') || ''; return p; };
+          const calc = () => { const x = base(), t = x + Math.round(x * TMG_vatRate(form.elements.vat.value)), cost = b.cost + b.fuel + b.base + g('hire_cost') + g('trip_wage'), p = (Store.revBasis() === 'Trước VAT' ? x : t) - cost, e = $('#frP', layer); $('#frT', layer).textContent = U.money(t) + ' đ'; $('#frK', layer).textContent = U.money(t + ch.total) + ' đ'; $('#frC', layer).textContent = U.money(cost) + ' đ'; e.textContent = x ? U.money(p) + ' đ' : 'Chưa nhập cước'; e.className = !x ? '' : p >= 0 ? 'pos' : 'neg'; };
           form.oninput = e => { if (e.target.dataset.money !== undefined) e.target.value = e.target.value === '' ? '' : U.money(U.num(e.target.value)); calc(); }; calc();
           // Duyệt tại chỗ rồi quay lại đây, giữ nguyên số đang nhập dở
           $$('[data-ap]', layer).forEach(x => x.onclick = () => { const p = read(); close(); ROW_ACTIONS.approveCost.run(Store.get('cost_request', x.dataset.ap), () => ROW_ACTIONS.setFreight.run(Store.get('order', r.id), draw, p)); });
@@ -1059,6 +1061,7 @@
       <div class="m-f"><span class="grow"></span><button class="btn primary" id="bkdl">${ic('dl')} Tải Excel gửi khách</button></div></div>`, layer => { $('#bkdl', layer).onclick = () => downloadBK(inv); });
   }
   function buildInvoiceDialog(draw, preset) {
+    const fee = o => U.num(o.freight) + U.num(o.anchor_fee) + U.num(o.storage_fee) + U.num(o.extra_fee);
     const p = preset || {}, m = U.today().slice(0, 7), pm = U.addMonths(m, -1);
     const inUse = () => { const s = new Set(); Store.all('invoice').filter(i => i.status !== 'Đã hủy').forEach(i => (i.order_ids || []).forEach(id => s.add(id))); return s; };
     overlay(`<form class="modal sm" id="bf"><div class="m-h"><h3>Tạo bảng kê gửi khách</h3><button type="button" class="btn ghost icon" data-close>${ic('x')}</button></div>
@@ -1075,13 +1078,14 @@
         const fd = new FormData(form), bks = String(fd.get('b') || '').split(/[,;\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean), used = fd.get('n') ? inUse() : new Set();
         return Store.all('order').filter(o => o.customer_id === fd.get('c') && o.status === 'Hoàn thành' && (o.drop_date || o.pickup_date || '') >= fd.get('f') && (o.drop_date || o.pickup_date || '') <= fd.get('t') && (!bks.length || bks.includes(String(o.booking || '').toUpperCase())) && !used.has(o.id));
       };
-      const info = () => { const os = pick(); $('#bfi', layer).innerHTML = os.length ? `Sẽ lấy <b>${os.length}</b> đơn hàng "Hoàn thành", cước chưa VAT <b>${U.money(os.reduce((s, o) => s + U.num(o.revenue), 0))} đ</b>.` : 'Không có đơn hàng "Hoàn thành" phù hợp.'; };
+      const info = () => { const os = pick(); $('#bfi', layer).innerHTML = os.length ? `Sẽ lấy <b>${os.length}</b> đơn hàng "Hoàn thành", cước chưa VAT <b>${U.money(os.reduce((s, o) => s + fee(o), 0))} đ</b>.${os.some(o => !fee(o)) ? ` <b class="neg">${os.filter(o => !fee(o)).length} đơn chưa nhập cước</b>, khách sẽ không thấy tiền của các đơn này.` : ''}` : 'Không có đơn hàng "Hoàn thành" phù hợp.'; };
       form.elements.m.onchange = () => { const v = form.elements.m.value; if (v) { form.elements.f.value = v + '-01'; form.elements.t.value = monthEnd(v); } info(); };
       form.addEventListener('input', info); form.addEventListener('change', info); info();
       form.onsubmit = e => {
         e.preventDefault(); const fd = new FormData(form), os = pick();
         if (!os.length) return alert('Không có đơn hàng phù hợp');
-        const amount = os.reduce((s, o) => s + U.num(o.revenue), 0);
+        const zero = os.filter(o => !fee(o)); if (zero.length && !confirm(`${zero.length} đơn chưa nhập cước: ${zero.slice(0, 5).map(o => Store.orderName(o)).join(', ')}${zero.length > 5 ? '…' : ''}.\nVẫn tạo bảng kê?`)) return;
+        const amount = os.reduce((s, o) => s + fee(o), 0);
         const r = applyCalc(M.invoice, { code: Store.nextCode('invoice', 'BK'), from: fd.get('f'), to: fd.get('t'), customer_id: fd.get('c'), booking: String(fd.get('b') || '').trim(), status: 'Khởi tạo', amount, vat: fd.get('v'), pay_status: 'Chưa thanh toán', order_ids: os.map(o => o.id) });
         const saved = Store.insert('invoice', r); close(); toast(`Đã tạo bảng kê ${r.code} gồm ${os.length} đơn`); draw && draw();
         viewBK(saved);
@@ -1204,11 +1208,16 @@
     return { created, skipped, noNorm };
   }
   // Bảng kê: cập nhật trạng thái thanh toán theo phiếu thu
+  const syncInvoices = cust => Store.all('invoice').filter(i => i.customer_id === cust).forEach(i => syncInvoice(i.id));
+  // Đã trừ tiền khách trả thì không cho xoá bản ghi gốc
+  function lockDelete(key, r) {
+    if (!r) return ''; const P = (t, i) => Store.paidOf(t, i), m = key === 'order' ? Store.receivables().items.filter(x => x.order === r.id).reduce((s, x) => s + x.paid, 0) : ['revenue', 'chi_ho'].includes(key) ? P(key, r.id) : 0;
+    return m ? `${titleOfRec(key, r)}: khách đã trả ${U.money(m)} đ nên không xoá được.\nMuốn xoá thì xoá lần thanh toán ở Công nợ & thanh toán trước.` : '';
+  }
+  const titleOfRec = (key, r) => key === 'order' ? 'Đơn ' + Store.orderName(r) : r.code || 'Bản ghi';
   function syncInvoice(id) {
     const inv = id && Store.get('invoice', id); if (!inv || inv._deleted) return;
-    const paid = Store.all('receipt_voucher').filter(x => x.invoice_id === id).reduce((s, x) => s + U.num(x.amount), 0);
-    const total = U.num(inv.total) || U.num(inv.amount);
-    const pay = paid <= 0 ? 'Chưa thanh toán' : paid >= total ? 'Đã thanh toán' : 'Thanh toán chưa đủ';
+    const pay = Store.invoiceState(inv);
     const patch = {};
     if (inv.pay_status !== pay) patch.pay_status = pay;
     if (pay === 'Đã thanh toán' && !['Đã thu tiền', 'Đã hủy'].includes(inv.status)) patch.status = 'Đã thu tiền';
@@ -1240,11 +1249,18 @@
     },
     // Bảng kê có số hóa đơn -> gắn số đó cho các đơn / doanh thu / chi hộ (theo dõi công nợ theo hóa đơn)
     invoice: (r, old) => { if (r && r.invoice_no && (!old || old.invoice_no !== r.invoice_no)) { const n = TMG_BK.stampInvoiceNo(r); if (n) toast('Đã gắn số hóa đơn ' + r.invoice_no + ' cho ' + n + ' bản ghi'); } },
+    customer_payment: (r, old) => { [r, old].filter(Boolean).forEach(x => syncInvoices(x.customer_id)); },
     receipt_voucher: (r, old) => { syncInvoice(r && r.invoice_id); if (old && old.invoice_id && (!r || old.invoice_id !== r.invoice_id)) syncInvoice(old.invoice_id); }
   };
+  // Cùng khách, cùng số tiền, lệch không quá 3 ngày: có thể ghi thu hai lần
+  function dupPay(r, self) {
+    const x = Store.all('customer_payment').concat(Store.all('receipt_voucher')).find(x => x.id !== self && x.customer_id === r.customer_id && U.num(x.amount) === U.num(r.amount) && Math.abs(new Date(x.date) - new Date(r.date)) <= 3 * 864e5);
+    return x ? `${Store.label('customer', r.customer_id)} đã có lần thu ${U.money(x.amount)} đ ngày ${U.date(x.date)} (${x.code}).\nVẫn ghi thêm lần này?` : '';
+  }
   // Cảnh báo trước khi lưu (trả về câu hỏi xác nhận, rỗng = không cảnh báo)
   const BEFORE_SAVE = {
-    payment_voucher(r) { return r.kind === 'Tạm ứng cho tài xế' && !r.driver_id ? 'Phiếu tạm ứng chưa chọn tài xế nên tài xế sẽ không nhận được thông báo trên App.\nVẫn lưu?' : ''; },
+    customer_payment: (r, self) => dupPay(r, self), receipt_voucher: (r, self) => dupPay(r, self),
+    payment_voucher(r) { return r.kind === 'Thanh toán chi phí' && !r.cost_request_id && !r.route_id ? 'Phiếu chi lập tay chỉ ghi tiền ra, KHÔNG tính vào lãi lỗ.\nChi phí của xe thì nhập ở Đề nghị chi phí (duyệt xong tự có phiếu chi) hoặc Chi phí vận hành.\nVẫn lưu phiếu chi này?' : r.kind === 'Tạm ứng cho tài xế' && !r.driver_id ? 'Phiếu tạm ứng chưa chọn tài xế nên tài xế sẽ không nhận được thông báo trên App.\nVẫn lưu?' : ''; },
     revenue(r, selfId) {
       const dup = Store.all('revenue').find(x => x.id !== selfId && x.status !== 'Từ chối' && (x.type || '') === (r.type || '') &&
         ((r.order_id && x.order_id === r.order_id) || (x.vehicle_id === r.vehicle_id && x.date === r.date && U.num(x.amount) === U.num(r.amount))));
@@ -1358,7 +1374,8 @@
       form.onsubmit = e => {
         e.preventDefault(); const amount = U.num(form.a.value); if (amount <= 0) { alert('Nhập số tiền khách trả'); return; }
         const alloc = ticked().map(x => ({ t: x.t, id: x.id, a: x.remain }));
-        Store.insert('customer_payment', { code: Store.nextCode('customer_payment', 'TT'), date: form.d.value, customer_id: cust, amount, method: form.m.value, note: form.n.value, alloc });
+        const dp = dupPay({ customer_id: cust, amount, date: form.d.value }); if (dp && !confirm(dp)) return;
+        Store.insert('customer_payment', { code: Store.nextCode('customer_payment', 'TT'), date: form.d.value, customer_id: cust, amount, method: form.m.value, note: form.n.value, alloc }); syncInvoices(cust);
         close(); toast('Đã ghi nhận thanh toán ' + U.money(amount) + ' đ'); done && done();
       };
     });
@@ -1432,6 +1449,16 @@
       $$('.col', el).forEach(col => { col.ondragover = e => { e.preventDefault(); col.classList.add('drop'); }; col.ondragleave = () => col.classList.remove('drop'); col.ondrop = e => { e.preventDefault(); AFTER_SAVE.order(Store.update('order', e.dataTransfer.getData('id'), { status: col.dataset.st })); redraw(); }; });
     },
 
+    // Kiểm tra thất thoát: gom mọi chỗ có thể mất tiền vào một trang, bấm là tới đúng bản ghi
+    audit(el) {
+      if (needPrice(el, 'Kiểm tra thất thoát')) return;
+      const G = Store.audit().slice().sort((a, b) => (a.level === 'warn') - (b.level === 'warn')), st = PAGES._au = PAGES._au || {}, n = l => G.filter(g => g.level === l).reduce((s, g) => s + g.items.length, 0);
+      el.innerHTML = head('Kiểm tra thất thoát', 'Hệ thống tự soát chéo đơn hàng, doanh thu, chi hộ, chi phí, dầu và tiền khách trả. Nên xem mỗi sáng: sửa xong dòng nào thì dòng đó tự hết.', `<button class="btn" id="px">${ic('dl')} Xuất Excel</button>`) + `
+        <div class="mini-kpis" style="margin-bottom:16px"><div><small>Cần xử lý ngay</small><b class="${n('bad') ? 'neg' : 'pos'}" id="auB">${n('bad')}</b></div><div><small>Nên xem lại</small><b>${n('warn')}</b></div></div>
+        ${G.map(g => { const all = st[g.key], l = all ? g.items : g.items.slice(0, 8); return `<div class="card" style="margin-bottom:16px;overflow:auto" data-au="${g.key}"><div class="card-h"><h3>${esc(g.title)}</h3>${chip(g.items.length + '', g.level === 'bad' ? 'bad' : 'warn')}<span class="grow"></span>${g.amount ? `<b>${U.money(g.amount)} đ</b>` : ''}</div><div class="card-b" style="padding-top:0"><div class="hint" style="margin-bottom:8px">${esc(g.why)}</div><table class="grid"><tbody>${l.map(x => `<tr onclick="location.hash='${x.href}'"><td style="white-space:normal"><b>${esc(x.label)}</b><br><small class="muted">${esc(x.sub)}</small></td><td class="num">${U.num(x.amount) ? U.money(x.amount) : ''}</td></tr>`).join('')}</tbody></table>${g.items.length > 8 ? `<button class="btn sm" style="margin-top:8px" data-all="${g.key}">${all ? 'Thu gọn' : `Xem đủ ${g.items.length} dòng`}</button>` : ''}</div></div>`; }).join('') || `<div class="card"><div class="empty">${ic('check')} Không thấy chỗ nào bị sót</div></div>`}`;
+      $$('[data-all]', el).forEach(b => b.onclick = () => { st[b.dataset.all] = !st[b.dataset.all]; PAGES.audit(el); });
+      $('#px', el).onclick = () => { const t = document.createElement('table'); t.innerHTML = '<tr><th>Loại</th><th>Mục</th><th>Chi tiết</th><th>Số tiền</th></tr>' + G.flatMap(g => g.items.map(x => `<tr><td>${esc(g.title)}</td><td>${esc(x.label)}</td><td>${esc(x.sub)}</td><td>${U.money(x.amount)}</td></tr>`)).join(''); exportTable(t, 'kiem_tra_that_thoat_' + U.today()); };
+    },
     rptVehicle(el, vid) {
       const ym = U.today().slice(0, 7);
       const st = PAGES._rv = PAGES._rv || { from: ym + '-01', to: monthEnd(ym) };
@@ -1444,8 +1471,10 @@
           const by = src => f.rows.filter(r => r.kind === 'cost' && (src === 'Lương tài xế' ? isW(r) : r.src === src && !isW(r))).reduce((s, r) => s + r.amount, 0);
           const rts = Store.all('route').filter(r => r.vehicle_id === v.id && r.pickup_date >= st.from && r.pickup_date <= st.to && r.status !== 'Hủy');
           const km = rts.reduce((s, r) => s + U.num(r.km_actual), 0);
-          return { v, ...f, fuel: by('Nhiên liệu'), wage: by('Lương tài xế'), wBase: f.rows.filter(r => r.cat === 'Lương cơ bản').reduce((s, r) => s + r.amount, 0), wTrip: f.rows.filter(r => r.src === 'Lương tài xế' && r.cat === 'Lương chuyến').reduce((s, r) => s + r.amount, 0), wageOp: f.rows.some(r => r.kind === 'cost' && r.src === 'Chi phí vận hành' && isW(r)), noFuel: Store.all('order').filter(o => o.vehicle_id === v.id && o.status === 'Hoàn thành' && (o.drop_date || o.pickup_date) >= st.from && (o.drop_date || o.pickup_date) <= st.to && !Store.orderFuel(o)).length, req: by('Đề nghị chi phí'), op: by('Chi phí vận hành'), rep: by('Sửa chữa'), trips: rts.length, km };
+          return { v, ...f, fuel: by('Nhiên liệu'), wage: by('Lương tài xế'), wBase: f.rows.filter(r => r.cat === 'Lương cơ bản').reduce((s, r) => s + r.amount, 0), wTrip: f.rows.filter(r => r.src === 'Lương tài xế' && r.cat === 'Lương chuyến').reduce((s, r) => s + r.amount, 0), wageOp: f.rows.some(r => r.kind === 'cost' && r.src === 'Chi phí vận hành' && isW(r)), noFuel: Store.all('order').filter(o => o.vehicle_id === v.id && o.status === 'Hoàn thành' && (o.drop_date || o.pickup_date) >= st.from && (o.drop_date || o.pickup_date) <= st.to && !Store.isHired(o) && !Store.orderFuel(o)).length, req: by('Đề nghị chi phí'), hire: by('Thuê xe ngoài'), op: by('Chi phí vận hành') + by('Thuê xe ngoài'), rep: by('Sửa chữa'), trips: Store.tripCount(v.id, st.from, st.to), km };
         });
+        // Khoản không gắn xe nào (kế toán, văn phòng, tài xế chưa có xe): dòng riêng để tổng khớp Tổng quan
+        if (!sel) { const f = Store.finance({ from: st.from, to: st.to }), ids = new Set(vehs.map(v => v.id)), rs = f.rows.filter(r => r.kind !== 'chiho' && !ids.has(r.vehicle)); if (rs.length) { const isW = r => r.src === 'Lương tài xế', c = (g) => rs.filter(r => r.kind === 'cost' && g(r)).reduce((s, r) => s + r.amount, 0), rev = rs.filter(r => r.kind === 'rev').reduce((s, r) => s + r.amount, 0), cost = c(() => true); rows.push({ common: 1, v: { id: '', plate: 'Chi phí chung' }, rows: rs, revenue: rev, cost, profit: rev - cost, fuel: c(r => r.src === 'Nhiên liệu'), wage: c(isW), wBase: c(r => r.cat === 'Lương cơ bản'), wTrip: c(r => isW(r) && r.cat === 'Lương chuyến'), req: c(r => r.src === 'Đề nghị chi phí'), rep: c(r => r.src === 'Sửa chữa'), op: c(r => ['Chi phí vận hành', 'Thuê xe ngoài'].includes(r.src)), trips: 0, km: 0, hire: 0 }); } }
         const T = k => rows.reduce((s, r) => s + r[k], 0);
         let detail = '';
         if (sel) {
@@ -1464,7 +1493,7 @@
             ${f.rows.filter(r => r.cat !== 'Lương cơ bản').sort((a, b) => String(b.date).localeCompare(String(a.date))).map(r => `<tr><td>${U.date(r.date)}</td><td>${r.kind === 'rev' ? chip('Doanh thu', 'ok') : chip('Chi phí', 'warn')}</td><td>${esc(r.src || 'Doanh thu')}</td><td>${esc(r.cat)}${r.ref ? `<br><small class="muted">${esc(r.ref)}</small>` : ''}</td><td class="num">${r.kind === 'rev' ? U.money(r.amount) : ''}</td><td class="num">${r.kind === 'cost' ? U.money(r.amount) : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
         }
         $('#rv', el).innerHTML = `<div class="card" style="overflow:auto"><table class="grid"><thead><tr><th class="nosort">Xe / tài xế</th><th class="num nosort">Chuyến</th><th class="num nosort">Doanh thu</th><th class="num nosort">Tiền dầu</th><th class="num nosort">Lương tài xế</th><th class="num nosort">Đề nghị CP</th><th class="num nosort">Sửa chữa</th><th class="num nosort">CP vận hành</th><th class="num nosort">Tổng chi phí</th><th class="num nosort">Lợi nhuận</th><th class="num nosort">Biên</th></tr></thead>
-          <tbody>${rows.map(r => `<tr onclick="location.hash='#/p/rpt_vehicle/${r.v.id}'"><td class="code">${esc(r.v.plate)}<br><small class="muted" style="font-weight:400">${esc(Store.label('driver', r.v.driver_id))}</small></td><td class="num">${r.trips}<br><small class="muted">${U.money(r.km)} km</small></td><td class="num">${U.money(r.revenue)}</td><td class="num">${U.money(r.fuel)}${r.noFuel ? `<br><small class="neg">${r.noFuel} đơn chưa tính dầu</small>` : ''}</td><td class="num">${U.money(r.wage)}${r.wageOp ? '<br><small class="muted">nhập tay</small>' : r.wage ? `<br><small class="muted">cơ bản ${U.money(r.wBase)}</small><br><small class="muted">chuyến ${U.money(r.wTrip)}</small>${r.wage - r.wBase - r.wTrip ? `<br><small class="muted">thưởng ${U.money(r.wage - r.wBase - r.wTrip)}</small>` : ''}` : ''}</td><td class="num">${U.money(r.req)}</td><td class="num">${U.money(r.rep)}</td><td class="num">${U.money(r.op)}</td><td class="num">${U.money(r.cost)}</td><td class="num ${r.profit >= 0 ? 'pos' : 'neg'}"><b>${U.money(r.profit)}</b></td><td class="num">${pct(r.profit, r.revenue)}</td></tr>`).join('')}</tbody>
+          <tbody>${rows.map(r => `<tr ${r.common ? 'id="rvC"' : `onclick="location.hash='#/p/rpt_vehicle/${r.v.id}'"`}><td class="code">${esc(r.v.plate)}<br><small class="muted" style="font-weight:400">${r.common ? 'không gắn xe nào' : esc(Store.label('driver', r.v.driver_id))}</small></td><td class="num">${r.trips}<br><small class="muted">${U.money(r.km)} km</small></td><td class="num">${U.money(r.revenue)}</td><td class="num">${U.money(r.fuel)}${r.noFuel ? `<br><small class="neg">${r.noFuel} đơn chưa tính dầu</small>` : ''}</td><td class="num">${U.money(r.wage)}${r.wageOp ? '<br><small class="muted">nhập tay</small>' : r.wage ? `<br><small class="muted">cơ bản ${U.money(r.wBase)}</small><br><small class="muted">chuyến ${U.money(r.wTrip)}</small>${r.wage - r.wBase - r.wTrip ? `<br><small class="muted">thưởng ${U.money(r.wage - r.wBase - r.wTrip)}</small>` : ''}` : ''}</td><td class="num">${U.money(r.req)}</td><td class="num">${U.money(r.rep)}</td><td class="num">${U.money(r.op)}${r.hire ? `<br><small class="muted">thuê xe ${U.money(r.hire)}</small>` : ''}</td><td class="num">${U.money(r.cost)}</td><td class="num ${r.profit >= 0 ? 'pos' : 'neg'}"><b>${U.money(r.profit)}</b></td><td class="num">${pct(r.profit, r.revenue)}</td></tr>`).join('')}</tbody>
           ${sel ? '' : `<tfoot><tr><td>Tổng</td><td class="num">${T('trips')}<br><small class="muted">${U.money(T('km'))} km</small></td><td class="num">${U.money(T('revenue'))}</td><td class="num">${U.money(T('fuel'))}</td><td class="num">${U.money(T('wage'))}</td><td class="num">${U.money(T('req'))}</td><td class="num">${U.money(T('rep'))}</td><td class="num">${U.money(T('op'))}</td><td class="num">${U.money(T('cost'))}</td><td class="num">${U.money(T('profit'))}</td><td class="num">${pct(T('profit'), T('revenue'))}</td></tr></tfoot>`}</table></div>` + detail;
       };
       el.innerHTML = head('Lãi lỗ theo đầu xe', 'Doanh thu = phiếu doanh thu đã xác nhận. Chi phí = tiền dầu ước tính theo chuyến + lương tài xế (lương cơ bản ÷ 26 mỗi ngày thứ 2 → thứ 7, mỗi ngày trừ 1 lần dù chạy mấy chuyến, tới hôm nay + lương chuyến + thưởng) + đề nghị chi phí đã duyệt + sửa chữa + chi phí vận hành. Tháng nào bạn đã nhập khoản mục "Lương" ở Chi phí vận hành thì lấy số đó, không cộng thêm.', `<button class="btn" id="px">${ic('dl')} Xuất Excel</button>`) + `
@@ -1643,14 +1672,12 @@
       const B = [['Trong hạn', x => x <= 0], ['Quá hạn 1–30', x => x > 0 && x <= 30], ['31–60', x => x > 30 && x <= 60], ['61–90', x => x > 60 && x <= 90], ['> 90 ngày', x => x > 90]];
       const rows = Store.all('customer').map(c => {
         const days = U.num(c.debt_days) || 30;
-        // Cước (gồm VAT) + chi hộ; phần khách đã trả ở mục "Khách thanh toán" được trừ trước, phiếu thu (cũ) trừ tiếp vào khoản cũ nhất
+        // Cước (gồm VAT) + chi hộ; tiền khách trả (Khách thanh toán và Phiếu thu cũ) đã trừ sẵn trong Store.receivables
         const its = Store.receivables().items.filter(x => x.customer === c.id);
         const items = its.map(x => ({ date: x.date, amt: x.remain }));
         const owed = its.reduce((s, x) => s + x.due, 0);
-        const rv = Store.all('receipt_voucher').filter(r => r.customer_id === c.id).reduce((s, r) => s + U.num(r.amount), 0);
-        const paid = its.reduce((s, x) => s + x.paid, 0) + rv;
-        let left = rv; const age = B.map(() => 0);
-        items.forEach(x => { const use = Math.min(left, x.amt); left -= use; const rest = x.amt - use; if (rest <= 0) return; const over = dd(today, x.date) - days; age[B.findIndex(b => b[1](over))] += rest; });
+        const paid = its.reduce((s, x) => s + x.paid, 0), age = B.map(() => 0);
+        items.forEach(x => { const rest = x.amt; if (rest <= 0) return; const over = dd(today, x.date) - days; age[B.findIndex(b => b[1](over))] += rest; });
         return { c, days, owed, paid, debt: owed - paid, age };
       }).filter(r => r.owed || r.paid).sort((a, b) => b.debt - a.debt);
       const T = k => rows.reduce((s, r) => s + r[k], 0); const TA = i => rows.reduce((s, r) => s + r.age[i], 0);
@@ -1742,7 +1769,7 @@
       $('#px', el).onclick = () => exportTable($('#rtab table', el), 'cong_no_' + (st.month || 'tat_ca'));
       $('#pay', el).onclick = () => payDialog(st.cust, null, redraw);
       $$('[data-payg]', el).forEach(b => b.onclick = () => { const g = groups.get(b.dataset.payg); payDialog(g.customer, g.k, redraw); });
-      $$('[data-rmp]', el).forEach(b => b.onclick = () => { if (!confirm('Xoá lần thanh toán này? Các hóa đơn đã trừ sẽ quay lại "chưa thanh toán". (Vào Thùng rác, khôi phục được)')) return; Store.remove('customer_payment', b.dataset.rmp); toast('Đã xoá'); redraw(); });
+      $$('[data-rmp]', el).forEach(b => b.onclick = () => { if (!confirm('Xoá lần thanh toán này? Các hóa đơn đã trừ sẽ quay lại "chưa thanh toán". (Vào Thùng rác, khôi phục được)')) return; { const old = Store.get('customer_payment', b.dataset.rmp); Store.remove('customer_payment', b.dataset.rmp); syncInvoices(old.customer_id); } toast('Đã xoá'); redraw(); });
     },
 
     // Nhập "Bảng tổng hợp tháng" (Excel) -> đơn hàng, doanh thu, chi hộ nâng/hạ, chi phí tháng

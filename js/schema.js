@@ -49,11 +49,12 @@
     f('invoice_ref', 'Số hóa đơn', 'text', { list: false }), f('invoice_date', 'Ngày xuất hóa đơn', 'date', { list: false }),
     f('fuel_l', 'Dầu tính cho chuyến (lít)', 'num', { sum: true, list: false }), f('fuel_price', 'Giá dầu tính (đ/lít)', 'money', { list: false }),
     f('fuel_cost', 'Tiền dầu tính', 'money', { sum: true, readonly: true, calc: r => { const c = Math.round(U.num(r.fuel_l) * U.num(r.fuel_price)); return c && Math.abs(c - U.num(r.fuel_cost)) <= U.num(r.fuel_price) * 0.01 ? r.fuel_cost : c || ''; }, hint: 'Báo cáo lãi lỗ trừ tiền dầu theo số này. Để trống: tự tính km × định mức xe' }),
+    f('hire_cost', 'Tiền thuê xe ngoài', 'money', { sum: true, list: false, hint: 'Chỉ dùng khi thuê xe ngoài chạy: số tiền trả chủ xe' }),
     f('trip_wage', 'Lương chuyến của tài xế', 'money', { sum: true, hint: 'Tài xế của đơn thấy số này trên App (chỉ thấy của mình). Chạy xong tự cộng vào bảng lương tháng. Để trống: tính theo định mức' }),
     f('base_wage', 'Lương cơ bản của tài xế (tháng)', 'money', { list: false, readonly: true, virtual: r => (Store.get('driver', r.driver_id) || {}).base_salary || '' }),
     f('driver_note', 'Dặn tài xế', 'textarea', { list: false, hint: 'Tài xế đọc được trên App' }),
     f('accepted_by', 'Tài xế tiếp nhận', 'text', { readonly: true, list: false }), f('accepted_at', 'Tiếp nhận lúc', 'datetime', { readonly: true, list: false }),
-    f('trip_cost', 'Chi phí chuyến', 'money', { sum: true, readonly: true, virtual: r => { const b = Store.orderBook(r); return b.cost + b.fuel; } }),
+    f('trip_cost', 'Chi phí chuyến', 'money', { sum: true, readonly: true, virtual: r => { const b = Store.orderBook(r); return b.cost + b.fuel + b.hire; } }),
     f('chiho_total', 'Chi hộ khách', 'money', { sum: true, readonly: true, virtual: r => global.TMG_BK ? global.TMG_BK.chihoOfOrder(r).total : '' }),
     f('trip_profit', 'Lời / lỗ', 'money', { sum: true, readonly: true, virtual: r => { const b = Store.orderBook(r); return b.rev ? b.profit : ''; } }),
     f('trip_km', 'Km chạy', 'num', { sum: true, readonly: true, virtual: r => (Store.tripOf(r.id) || {}).km_actual || '' }),
@@ -88,9 +89,9 @@
     f('vat_amount', 'Tiền VAT', 'money', { readonly: true, calc: r => Math.round(U.num(r.amount) * vatRate(r.vat)) }),
     f('total', 'Tổng tiền sau VAT', 'money', { sum: true, readonly: true, calc: r => U.num(r.amount) + Math.round(U.num(r.amount) * vatRate(r.vat)) }),
     f('invoice_no', 'Số hóa đơn'), f('invoice_date', 'Ngày cấp hóa đơn', 'date'),
-    f('pay_status', 'Trạng thái TT', 'select', { options: ['Chưa thanh toán', 'Đã thanh toán', 'Thanh toán chưa đủ'], def: 'Chưa thanh toán', badge: true }),
-    f('paid', 'Đã thu', 'money', { sum: true, readonly: true, virtual: r => Store.all('receipt_voucher').filter(x => x.invoice_id === r.id).reduce((s, x) => s + U.num(x.amount), 0) }),
-    f('remain', 'Còn phải thu', 'money', { sum: true, readonly: true, virtual: r => Math.max(0, U.num(r.total) - Store.all('receipt_voucher').filter(x => x.invoice_id === r.id).reduce((s, x) => s + U.num(x.amount), 0)) }),
+    f('pay_status', 'Trạng thái TT', 'text', { readonly: true, badge: true, virtual: r => Store.invoiceState(r) }),
+    f('paid', 'Đã thu', 'money', { sum: true, readonly: true, virtual: r => Store.invoicePaid(r) }),
+    f('remain', 'Còn phải thu', 'money', { sum: true, readonly: true, virtual: r => Math.max(0, U.num(r.total) - Store.invoicePaid(r)) }),
     f('booking', 'Booking', 'text', { list: false }),
     f('conts', 'Số cont', 'num', { readonly: true, virtual: r => (r.order_ids || []).length || '' }),
     f('chiho', 'Chi hộ kèm theo', 'money', { sum: true, readonly: true, virtual: r => global.TMG_BK ? global.TMG_BK.chihoOf(r) : '' }),
@@ -172,7 +173,7 @@
     f('amount', 'Số tiền (trước VAT)', 'money', { required: true, sum: true }),
     f('vat', 'VAT', 'select', { options: VAT, def: '8%' }),
     f('total', 'Tổng sau VAT', 'money', { sum: true, readonly: true, calc: r => U.num(r.amount) + Math.round(U.num(r.amount) * vatRate(r.vat)) }),
-    f('collect', 'Hình thức thu', 'select', { options: ['Công nợ', 'Tài xế thu tiền mặt', 'Chuyển khoản'], def: 'Công nợ' }),
+    f('collect', 'Hình thức thu', 'select', { options: ['Công nợ', 'Tiền mặt tại công ty', 'Chuyển khoản'], def: 'Công nợ', hint: 'Công nợ: theo dõi khách trả. Hai loại kia: đã thu đủ ngay' }),
     f('status', 'Trạng thái', 'select', { options: ['Chờ xác nhận', 'Đã xác nhận', 'Từ chối'], def: 'Đã xác nhận', badge: true }),
     f('invoice_ref', 'Số hóa đơn', 'text'),
     f('pay_state', 'Khách thanh toán', 'text', { readonly: true, badge: true, virtual: r => r.collect !== 'Công nợ' || r.status !== 'Đã xác nhận' ? '' : (Store.receivables().byKey.get('revenue|' + r.id) || {}).status || '' }),
@@ -234,12 +235,12 @@
 
   def('op_cost', 'Chi phí vận hành', 'Tài chính', [
     f('code', 'Mã', 'code', { prefix: 'CP' }), f('date', 'Ngày hạch toán', 'date', { def: 'today', required: true }),
-    refVehicle({ required: true }), refCat(),
+    refVehicle({ hint: 'Để trống = chi phí chung của công ty (kế toán, văn phòng, lãi vay…)' }), refCat(),
     f('amount', 'Số tiền', 'money', { required: true, sum: true }),
     f('period', 'Kỳ phân bổ', 'select', { options: ['Một lần', 'Tháng', 'Quý', 'Năm'], def: 'Một lần', hint: 'Quý / Năm: số tiền được chia đều cho 3 / 12 tháng kể từ tháng hạch toán' }),
     f('supplier', 'Nhà cung cấp'), f('invoice_no', 'Số hóa đơn'), f('description', 'Diễn giải', 'textarea'),
     f('image', 'Chứng từ', 'image', { list: false })
-  ], { note: 'Chi phí cố định/định kỳ theo đầu xe: khấu hao, bảo hiểm, đăng kiểm, phí đường bộ, lương, GPS, lãi vay...' });
+  ], { note: 'Chi phí cố định, định kỳ: khấu hao, bảo hiểm, đăng kiểm, phí đường bộ, GPS, lãi vay... Khoản chung của công ty thì để trống ô Xe, báo cáo hiện ở dòng Chi phí chung.' });
 
   def('receipt_voucher', 'Phiếu thu', 'Tài chính', [
     f('code', 'Mã phiếu thu', 'code', { prefix: 'PT' }), refCustomer({ required: true }), f('date', 'Ngày thu', 'date', { def: 'today' }),
@@ -387,8 +388,8 @@
     { id: 'dashboard', title: 'Tổng quan', icon: 'home', page: 'dashboard' },
     // Đơn hàng và chuyến xe xem chung ở mục "order". Không còn trên menu: route (mở từ đơn), order_customer, shipping_order (trùng chức năng)
     { title: 'Vận hành', icon: 'truck', items: ['order', { id: 'cust_orders', title: 'Đơn gửi khách', page: 'custOrders' }, { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, { id: 'board', title: 'Bảng điều vận', page: 'board' }, 'route_fuel', { id: 'fuel_track', title: 'Theo dõi dầu', page: 'fuelTrack' }, 'document'] },
-    { title: 'Doanh thu & Chi phí', icon: 'money', items: ['revenue', 'invoice', 'chi_ho', { id: 'receivable', title: 'Công nợ & thanh toán', page: 'receivable' }, 'customer_payment', 'cost_request', 'op_cost', 'receipt_voucher', 'payment_voucher', { id: 'import_month', title: 'Nhập bảng tổng hợp tháng (Excel)', page: 'importMonth' }] },
-    { title: 'Báo cáo', icon: 'chart', items: [{ id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu - chi phí theo tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },
+    { title: 'Doanh thu & Chi phí', icon: 'money', items: ['revenue', 'invoice', 'chi_ho', { id: 'receivable', title: 'Công nợ & thanh toán', page: 'receivable' }, 'customer_payment', 'cost_request', 'op_cost', 'payment_voucher', { id: 'import_month', title: 'Nhập bảng tổng hợp tháng (Excel)', page: 'importMonth' }] },
+    { title: 'Báo cáo', icon: 'chart', items: [{ id: 'audit', title: 'Kiểm tra thất thoát', page: 'audit' }, { id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu - chi phí theo tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },
     { title: 'Tài xế', icon: 'user', items: ['driver', 'vehicle_team', 'advance_salary', 'salary_extra', 'salary', 'contract_salary', 'incident'] },
     { title: 'Xe', icon: 'car', items: ['vehicle', 'vehicle_group', 'contractor', 'trailer', 'container', 'repair_ticket', 'accessory', 'vehicle_tire', 'assets'] },
     { title: 'Khách hàng', icon: 'id', items: [{ id: 'cust_ledger', title: 'Đơn hàng theo khách', page: 'custLedger' }, 'customer', 'project', 'contract', 'contact', 'customer_group'] },

@@ -145,12 +145,12 @@
 
   const QA = [
     ['cost', 'receipt', 'Đề nghị chi phí', '#eb6834'], ['fuel', 'fuel', 'Đổ nhiên liệu', '#1f5fae'],
-    ['rev', 'dollar', 'Báo tiền đã thu', '#0a8a3a'], ['inc', 'alert', 'Báo sự cố', '#c62828']
+    ['inc', 'alert', 'Báo sự cố', '#c62828']
   ];
-  const quick = () => `<div class="grid4">${QA.map(([k, i, l, c]) => `<button class="qa" data-qa="${k}"><span class="ic" style="background:${c}">${ic(i)}</span>${l}</button>`).join('')}</div>`;
+  const quick = () => `<div class="grid4" style="grid-template-columns:repeat(${QA.length},1fr)">${QA.map(([k, i, l, c]) => `<button class="qa" data-qa="${k}"><span class="ic" style="background:${c}">${ic(i)}</span>${l}</button>`).join('')}</div>`;
   const bindQuick = el => $$('[data-qa]', el).forEach(b => b.onclick = () => FORMS[b.dataset.qa]());
   function newMenu() {
-    sheet('Tạo mới', `<div class="grid4" style="margin:0">${QA.map(([k, i, l, c]) => `<button class="qa" data-qa="${k}"><span class="ic" style="background:${c}">${ic(i)}</span>${l}</button>`).join('')}</div>`, (root, close) => $$('[data-qa]', root).forEach(b => b.onclick = () => { close(); FORMS[b.dataset.qa](); }));
+    sheet('Tạo mới', `<div class="grid4" style="margin:0;grid-template-columns:repeat(${QA.length},1fr)">${QA.map(([k, i, l, c]) => `<button class="qa" data-qa="${k}"><span class="ic" style="background:${c}">${ic(i)}</span>${l}</button>`).join('')}</div>`, (root, close) => $$('[data-qa]', root).forEach(b => b.onclick = () => { close(); FORMS[b.dataset.qa](); }));
   }
 
   /* ---------- Views ---------- */
@@ -272,7 +272,7 @@
       sub = sub || 'all';
       const items = sub === 'del' ? delCosts().map(r => ({ title: Store.costName(r) || 'Chi phí', date: r.date, code: r.code, amount: r.amount, sign: -1, status: 'Đã xoá', sub: r.description, reason: `${r._deleted_by === me().name ? 'Bạn xoá' : 'Văn phòng xoá'} ngày ${U.date(r._deleted)}` })) : myMoney().filter(x => sub === 'all' || x.k === sub);
       el.innerHTML = `<div class="sec"><h2>Thu chi của xe</h2></div>
-        <div class="tabs">${[['all', 'Tất cả'], ['adv', 'Tạm ứng'], ['cost', 'Đề nghị chi phí'], ['sal', 'Ứng lương'], ['fuel', 'Nhiên liệu'], ['rev', 'Tiền đã thu'], ['del', 'Đã xoá']].map(([k, l]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="tabs">${[['all', 'Tất cả'], ['adv', 'Tạm ứng'], ['cost', 'Đề nghị chi phí'], ['sal', 'Ứng lương'], ['fuel', 'Nhiên liệu'], ...(myCollect().length ? [['rev', 'Tiền đã thu']] : []), ['del', 'Đã xoá']].map(([k, l]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         ${items.slice(0, 100).map(itemCard).join('') || '<div class="empty">Chưa có dữ liệu</div>'}`;
       $$('[data-s]', el).forEach(b => b.onclick = () => { sub = b.dataset.s; VIEWS.money(el); }); bindDel(el);
     },
@@ -411,22 +411,6 @@
           ins('route_fuel', { code: Store.nextCode('route_fuel', 'NL'), advance_id: adv ? adv.id : '', pay_type: f.get('pt'), pay_status: f.get('pt') === 'Tự thanh toán' ? 'Chưa thanh toán' : 'Đã thanh toán', date: U.today(), fuel_type: f.get('t'), liters, price: p, total: Math.round(liters * p), route_id: f.get('route'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, km_old: v.odometer || '', km_now: km, station: f.get('st'), image: (await photoVal(root)) });
           if (km > U.num(v.odometer)) Store.update('vehicle', v.id, { odometer: km }, me().name);
           done(close, 'Đã ghi nhận đổ nhiên liệu');
-        };
-      });
-    },
-    rev() {
-      const custs = Store.all('customer');
-      sheet('Báo tiền đã thu của khách', `<form id="f">
-        <div class="f"><label>Loại</label><div class="chips">${['Cước vận chuyển', 'Phụ phí', 'Bốc xếp', 'Lưu ca / lưu đêm', 'Doanh thu khác'].map((t, i) => `<label><input type="radio" name="t" value="${t}" ${i === 0 ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div></div>
-        <div class="f"><label>Khách hàng</label><select name="c"><option value="">—</option>${custs.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
-        <div class="f"><label>Số tiền (đ)</label><input class="money" name="a" inputmode="numeric" required placeholder="0"></div>
-        <div class="two"><div class="f"><label>Hình thức thu</label><select name="h"><option>Tài xế thu tiền mặt</option><option>Chuyển khoản</option><option>Công nợ</option></select></div><div class="f"><label>Ngày</label><input type="date" name="d" value="${U.today()}"></div></div>
-        ${routeSelect()}<div class="f"><label>Ghi chú</label><input name="n"></div>${photo('Chụp biên nhận / phiếu giao hàng')}
-        <button class="btn ok">Gửi xác nhận</button></form>`, (root, close) => {
-        $('#f', root).onsubmit = async e => {
-          e.preventDefault(); const f = new FormData(e.target); const a = U.num(f.get('a')); if (a <= 0) return warn(e.target, 'Nhập số tiền', 'a');
-          ins('revenue', { code: Store.nextCode('revenue', 'DT'), date: f.get('d'), type: f.get('t'), vehicle_id: S.vehicle_id, driver_id: S.driver_id, customer_id: f.get('c'), route_id: f.get('route'), amount: a, vat: 'Không chịu thuế', total: a, collect: f.get('h'), status: 'Chờ xác nhận', note: f.get('n'), image: (await photoVal(root)) });
-          done(close, 'Đã gửi — chờ kế toán xác nhận');
         };
       });
     },

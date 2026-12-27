@@ -48,8 +48,9 @@
       let tg = rels[rid]; if (!tg) continue;
       tg = tg.startsWith('/') ? tg.slice(1) : 'xl/' + tg.replace(/^\.\//, '');
       const txt = await get(tg); if (!txt) continue;
-      const rows = {};
-      T(xml(txt), 'c').forEach(c => {
+      const rows = {}, doc = xml(txt), merged = {}; // merged: ô nằm trong vùng gộp dọc -> dòng đầu của vùng
+      T(doc, 'mergeCell').forEach(m => { const x = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(m.getAttribute('ref') || ''); if (x && x[1] === x[3] && x[4] - x[2] < 500) for (let n = +x[2] + 1; n <= +x[4]; n++) merged[x[1] + n] = +x[2]; });
+      T(doc, 'c').forEach(c => {
         const m = /^([A-Z]+)(\d+)$/.exec(c.getAttribute('r') || ''); if (!m) return;
         const t = c.getAttribute('t'), v = T(c, 'v')[0]; let val;
         if (t === 's') val = v ? ss[+v.textContent] : '';
@@ -59,7 +60,7 @@
         if (val === '' || val == null || (typeof val === 'number' && isNaN(val))) return;
         (rows[+m[2]] = rows[+m[2]] || {})[m[1]] = val;
       });
-      sheets.push({ name: s.getAttribute('name') || '', rows });
+      sheets.push({ name: s.getAttribute('name') || '', rows, merged });
     }
     return sheets;
   }
@@ -106,7 +107,8 @@
       const cm = /^\((\d+)\)\s*(.+)$/.exec(txt(r.A));
       if (cm) { costs.push({ row: n, no: +cm[1], label: cm[2], amount: money(r[C.freight]), note: Object.keys(r).filter(k => k !== 'A' && k !== C.freight && typeof r[k] === 'string' && !/cần xử lý|ghi chú|nhận xét/i.test(r[k])).map(k => txt(r[k])).join(' ') }); continue; }
       if (total || !isCont(r[C.cont])) continue;
-      const inv = C.inv ? txt(r[C.inv]) : '', tot = C.total ? money(r[C.total]) : 0, cu = C.cust ? txt(r[C.cust]) : '';
+      const top = (sh.merged || {})[C.inv + n]; // số hoá đơn gộp ô cho nhiều container
+      const inv = C.inv ? txt(r[C.inv] ?? (top && R[top] ? R[top][C.inv] : '')) : '', tot = C.total ? money(r[C.total]) : 0, cu = C.cust ? txt(r[C.cust]) : '';
       const q = C.q ? txt(r[C.q]) : '', place = C.place ? txt(r[C.place]) : '';
       const paidTxt = !qIsMove && q ? /đã thanh toán|đã tt\b/i.test(q) && !/chưa/i.test(q) : null; // cột "thanh toán" (file cũ)
       if (inv || tot || cu) last = { inv, cust: cu || last.cust, paid: !!paidTxt };
@@ -217,6 +219,8 @@
     });
     // Chi phí tháng: phân bổ cho các xe theo số chuyến trong tháng (xe thuê ngoài chạy 1-2 chuyến chỉ gánh phần nhỏ)
     const tc = {}; p.trips.forEach(t => { const v = veh(t.plate || o.fallbackPlate || ''); if (v) tc[v] = (tc[v] || 0) + 1; });
+    // Xe thuê ngoài không gánh bảo hiểm, sửa chữa, lương… của công ty
+    if (Object.keys(tc).some(v => (S.get('vehicle', v) || {}).subcontract !== 'Có')) Object.keys(tc).forEach(v => { if ((S.get('vehicle', v) || {}).subcontract === 'Có') delete tc[v]; });
     let vids = Object.keys(tc).sort((a, b) => tc[b] - tc[a]);
     if (!vids.length) { const v0 = S.all('vehicle')[0]; if (v0) { vids = [v0.id]; tc[v0.id] = 1; } }
     const nT = vids.reduce((s, v) => s + tc[v], 0);
