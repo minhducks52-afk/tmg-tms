@@ -359,7 +359,7 @@
     f('password', 'Mật khẩu', 'password', { list: false }), f('role_id', 'Quyền', 'ref', { ref: 'role' }),
     f('department_id', 'Cơ cấu tổ chức', 'ref', { ref: 'department' }), f('active', 'Trạng thái kích hoạt', 'select', { options: YN, def: 'Có' })
   ]);
-  def('role', 'Vai trò', 'Hệ thống', [f('name', 'Tên vai trò', 'text', { required: true }), f('approve_cost', 'Được duyệt chi phí (cấp kế toán)', 'select', { options: YN, def: 'Không' }), f('final_approve', 'Được xác nhận duyệt chi (cấp quản trị)', 'select', { options: YN, def: 'Không' }), f('note', 'Mô tả')]);
+  def('role', 'Vai trò', 'Hệ thống', [f('name', 'Tên vai trò', 'text', { required: true }), f('approve_cost', 'Được duyệt chi phí (cấp kế toán)', 'select', { options: YN, def: 'Không' }), f('price_input', 'Được nhập cước và lương chuyến', 'select', { options: YN, def: 'Không', hint: 'Vai trò được duyệt chi phí thì luôn nhập được' }), f('final_approve', 'Được xác nhận duyệt chi (cấp quản trị)', 'select', { options: YN, def: 'Không' }), f('note', 'Mô tả')]);
   def('activity_log', 'Nhật ký', 'Hệ thống', [f('time', 'Thời gian', 'datetime'), f('user', 'Người dùng'), f('action', 'Hành động'), f('module', 'Module'), f('record', 'Bản ghi')], { readonlyModule: true });
 
   /* ===== MENU (theo sidebar CETA) ===== */

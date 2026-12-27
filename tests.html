@@ -666,7 +666,17 @@
       // Nhập lương chuyến cùng lúc nhập cước
       await openRec('order', c.id); await clickAct('setFreight'); q3('#fr').elements.trip_wage.value = '530.000'; q3('#fr').requestSubmit(); await sleep(80); eq([SA.get('order', c.id).trip_wage, SA.all('revenue').filter(r => r.order_id === c.id).length], [530000, 1]);
       // Điều vận không thấy ô lương
-      login('dieuvan'); await openRec('order', c.id); ok(!/Lương chuyến|Lương cố định/.test(d3.querySelector('.drawer').innerText), 'Điều vận thấy lương'); login('admin');
+      login('dieuvan'); await openRec('order', c.id); ok(!/Lương chuyến|Lương cố định/.test(d3.querySelector('.drawer').innerText), 'Điều vận thấy lương');
+      // Điều vận chưa được cấp quyền: không nhập được cước / doanh thu; được cấp quyền thì nhập được
+      const acts = () => [...d3.querySelectorAll('.drawer [data-a]')].map(x => x.dataset.a), run = mk('LC-R', { status: 'Đang vận chuyển', driver_id: other.id, freight: 4000000 });
+      await openRec('order', run.id); ok(!acts().includes('setFreight'), 'Điều vận có nút nhập cước'); d3.querySelector('.drawer [data-x="edit"]').click(); await sleep(40); ok(!q3('#mf').elements.freight && !q3('#mf').elements.trip_wage && q3('#mf').elements.driver_note, 'Form đơn của điều vận'); q3('#mf').requestSubmit(); await sleep(60); eq(SA.get('order', run.id).freight, 4000000, 'Lưu đơn làm mất cước');
+      q3('#modal-root').innerHTML = ''; WA.location.hash = '#/p/quick_orders'; await sleep(60); ok(/chỉ Kế toán/.test(d3.querySelector('.content').innerText)); WA.location.hash = '#/m/revenue'; await sleep(80); ok(!q3('#add'), 'Điều vận thêm được doanh thu');
+      const role = SA.get('role', SA.all('admin').find(u => u.username === 'dieuvan').role_id); SA.update('role', role.id, { price_input: 'Có' }); await openRec('order', run.id); ok(acts().includes('setFreight'), 'Đã cấp quyền mà không nhập được'); SA.update('role', role.id, { price_input: 'Không' });
+      login('ketoan'); await openRec('order', run.id); ok(acts().includes('setFreight'), 'Kế toán phải nhập được cước'); login('admin'); SA.remove('order', run.id);
+      // Tài xế bấm hoàn thành chuyến: lương chuyến tự cộng trên App
+      await view('trips'); dq('[data-acc="' + a.id + '"]').click(); await sleep(200); const ra = SD.all('route').find(x => (x.order_ids || []).includes(a.id)); dq('[data-r="' + ra.id + '"] [data-go="start"]').click(); await sleep(30); dq('#sheet-root form').requestSubmit(); await sleep(200);
+      ok(/1 chuyến xong/.test(await view('me')), 'Chưa xong đã cộng'); await view('trips'); dq('[data-r="' + ra.id + '"] [data-go="end"]').click(); await sleep(30); const fe = dq('#sheet-root form'); fe.km.value = String((SD.get('route', ra.id).km_start || 0) + 10); fe.requestSubmit(); await sleep(250);
+      ok(/Lương chuyến \(2 chuyến xong\)\s+961\.000/.test(await view('me')), 'Hoàn thành chuyến chưa tự cộng lương');
       SA.all('salary').filter(x => x.month === ym).forEach(x => SA.remove('salary', x.id)); [a, b, c, d1].forEach(o => { WA.TMG_BK.dropTrips(o); SA.remove('order', o.id); }); SA.all('revenue').filter(r => r.order_id === c.id).forEach(r => SA.remove('revenue', r.id)); await sleep(150); await view('home');
       ok(!A.errors.length && !D.errors.length, A.errors.concat(D.errors).join('\n'));
     });

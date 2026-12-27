@@ -331,6 +331,9 @@
       list: () => Cloud.rpc('tmg_list_users'),
       create: (email, password, name, role, driverId) => Cloud.rpc('tmg_create_user', { p_email: email, p_password: password, p_name: name, p_role: role, p_driver_id: driverId || null }),
       setPassword: (userId, password) => Cloud.rpc('tmg_set_password', { p_user: userId, p_password: password }),
+      // Quyền nhập cước / lương chuyến cấp riêng cho tài khoản Điều vận
+      priceUsers: async () => { const { data, error } = await Cloud.client.from('tmg_profiles').select('user_id,can_price'); if (error) return []; return data.filter(x => x.can_price).map(x => x.user_id); },
+      setPrice: (userId, on) => Cloud.rpc('tmg_set_price_perm', { p_user: userId, p_on: on }),
       remove: userId => Cloud.rpc('tmg_delete_user', { p_user: userId })
     },
     bootstrapAdmin: (email, password, name) => Cloud.rpc('tmg_bootstrap_admin', { p_email: email, p_password: password, p_name: name }),
@@ -569,7 +572,7 @@
     usage() { let n = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.startsWith(P) || k === LEGACY_KEY)) n += (localStorage.getItem(k) || '').length; } return n; },
     // Phiên đăng nhập quản trị
     session() {
-      if (CLOUD_ON) { const p = Cloud.profile; return p && Cloud.user ? { id: Cloud.user.id, name: p.name || Cloud.user.email, username: p.email || Cloud.user.email, role: p.role, driver_id: p.driver_id } : null; }
+      if (CLOUD_ON) { const p = Cloud.profile; return p && Cloud.user ? { id: Cloud.user.id, name: p.name || Cloud.user.email, username: p.email || Cloud.user.email, role: p.role, driver_id: p.driver_id, can_price: !!p.can_price } : null; }
       try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY)); } catch (e) { return null; }
     },
     setSession(s, remember) { const t = JSON.stringify(s); sessionStorage.setItem(SESSION_KEY, t); if (remember) localStorage.setItem(SESSION_KEY, t); },

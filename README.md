@@ -34,6 +34,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - Chuyến: bắt đầu (nhập km), hoàn thành (km cuối, chụp POD) → tự cập nhật đơn hàng và trạng thái xe
 - **Đề nghị chi phí** có chụp ảnh hoá đơn → chờ duyệt trên web
 - **Ứng lương** (chọn ngay trong Đề nghị chi phí): duyệt 2 cấp → chi → tự trừ vào bảng lương, không tính vào chi phí xe
+- **Quyền nhập cước / lương chuyến**: Kế toán, Quản trị viên; Điều vận chỉ khi được cấp (*Quản trị → Tài khoản đăng nhập*). Tài xế không bao giờ nhập hay thấy cước
 - **Lương**: đơn hàng có ô *Lương chuyến của tài xế*; App hiện lương chuyến, lương cố định và tạm tính tháng của **chính tài xế đó** (máy chủ chỉ gửi cho đúng người, cần phiên bản 6)
 - **Đơn mới**: văn phòng bấm *Vận hành → Đơn hàng & chuyến xe → Tạo đơn nhanh*; tài xế tiếp nhận trên App (tự tạo chuyến), nhập số container và chi phí ngay trên đơn đó (cần máy chủ phiên bản 5)
 - **Xoá đề nghị**: văn phòng chưa duyệt thì tài xế tự xoá; đã duyệt thì gửi yêu cầu, văn phòng đồng ý mới xoá. Đều ghi trong *Quản trị → Nhật ký* (cần máy chủ phiên bản 4)

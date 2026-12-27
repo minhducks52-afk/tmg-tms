@@ -51,9 +51,12 @@
   const canApprove = () => { const s = session(); if (!s) return false; if (CLOUD) return ['admin', 'accountant'].includes(s.role); const r = myRole(); return !!r && (r.approve_cost === 'Có' || isFinal()); };
   // Cấp 2 (quản trị viên): xác nhận duyệt cuối. Dữ liệu cũ chưa có cột này -> dựa vào tên vai trò "Quản trị…"
   // Lương: chỉ Kế toán / Quản trị viên (giám đốc) được nhập, người khác chỉ xem
-  // Điều vận không xem / sửa lương chuyến trên đơn (máy chủ cũng giữ nguyên số cũ)
-  const canWage = () => canApprove();
-  const isRO = mod => mod.readonlyModule || (['salary', 'advance_salary'].includes(mod.key) && !canApprove());
+  // Nhập cước, doanh thu, lương chuyến: Kế toán, Quản trị viên hoặc người được cấp quyền (máy chủ cũng chặn)
+  const canPrice = () => { if (canApprove()) return true; const s = session(); if (!s) return false; return CLOUD ? s.role === 'dispatcher' && !!s.can_price : (myRole() || {}).price_input === 'Có'; };
+  const canWage = canPrice;
+  const PRICE_FIELDS = ['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue'];
+  const needPrice = (el, title) => { if (canPrice()) return false; el.innerHTML = head(title) + '<div class="card"><div class="card-b muted">Trang này có nhập giá cước: chỉ Kế toán, Quản trị viên hoặc người được cấp quyền mới dùng được. Muốn tạo đơn không cần giá cước, dùng "Tạo đơn nhanh" ở Đơn hàng &amp; chuyến xe.</div></div>'; return true; };
+  const isRO = mod => mod.readonlyModule || (mod.key === 'revenue' && !canPrice()) || (['salary', 'advance_salary'].includes(mod.key) && !canApprove());
   function isFinal() { const s = session(); if (!s) return false; if (CLOUD) return s.role === 'admin'; const r = myRole(); return !!r && (r.final_approve ? r.final_approve === 'Có' : /quản trị/i.test(r.name || '')); }
   const APPROVED = ['Đã duyệt', 'Đã chi'];
   const BADGE = {
@@ -283,7 +286,7 @@
     const ex = expiries().filter(x => x.days <= 30).length;
     const inc = Store.all('incident').filter(r => r.status === 'Chưa xử lý').length;
     if (pf) n.push({ icon: 'check', text: `<b>${pf}</b> đề nghị kế toán đã duyệt, chờ bạn xác nhận`, href: '#/m/cost_request?s=Kế toán đã duyệt' });
-    ['Chờ nhập cước', 'Chờ ghi doanh thu'].forEach(x => { const k = Store.all('order').filter(o => o.status === 'Hoàn thành' && Store.freightState(o) === x).length; if (k) n.push({ icon: 'dollar', text: `<b>${k}</b> đơn đã chạy xong, ${x.toLowerCase()}`, href: '#/m/order?f=freight_state:' + x }); });
+    if (canPrice()) ['Chờ nhập cước', 'Chờ ghi doanh thu'].forEach(x => { const k = Store.all('order').filter(o => o.status === 'Hoàn thành' && Store.freightState(o) === x).length; if (k) n.push({ icon: 'dollar', text: `<b>${k}</b> đơn đã chạy xong, ${x.toLowerCase()}`, href: '#/m/order?f=freight_state:' + x }); });
     const pd = Store.all('cost_request').filter(r => r.del_status === Store.DEL_WAIT);
     if (pd.length) n.push({ icon: 'trash', text: `<b>${pd.length}</b> yêu cầu xoá đề nghị chi phí của tài xế`, href: pd.length === 1 ? '#/m/cost_request?id=' + pd[0].id : '#/m/cost_request?f=del_status:' + Store.DEL_WAIT });
     if (pc) n.push({ icon: 'receipt', text: `<b>${pc}</b> đề nghị chi phí chờ kế toán duyệt`, href: '#/m/cost_request?s=Chờ duyệt' });
@@ -604,7 +607,7 @@
     // Bản sao không mang theo trạng thái duyệt / quyết toán / thông tin do hệ thống ghi
     else if (!editing) mod.fields.forEach(fd => { if (fd.lock) data[fd.k] = defVal(fd); else if (fd.readonly && !fd.calc && !fd.virtual) data[fd.k] = ''; });
     applyCalc(mod, data);
-    const fs = mod.fields.filter(fd => !fd.virtual && !hideWage(mod, fd));
+    const fs = mod.fields.filter(fd => !fd.virtual && !hideWage(mod, fd) && !(mod.key === 'order' && PRICE_FIELDS.includes(fd.k) && !canPrice()));
     // Module tự khai báo nhóm (VD: đơn hàng); trường không thuộc nhóm nào dồn vào nhóm "Khác"
     const secs = (mod.sections ? (() => { const used = new Set(mod.sections.flatMap(s => s[1])); return mod.sections.map(([t, ks]) => [t, ks.map(k => fs.find(f => f.k === k)).filter(Boolean)]).concat([['Khác', fs.filter(f => !used.has(f.k))]]); })()
       : SECTIONS.map(([t, test]) => [t, fs.filter(test)])).filter(([, l]) => l.length);
@@ -834,7 +837,7 @@
     },
     // Chạy xong mới nhập cước: lưu là tự ghi doanh thu (đơn hoàn thành) và chi hộ
     setFreight: {
-      show: r => ['Đang vận chuyển', 'Hoàn thành'].includes(r.status) && Store.freightState(r) !== 'Đã ghi doanh thu', icon: () => 'dollar', label: () => 'Nhập cước',
+      show: r => canPrice() && ['Đang vận chuyển', 'Hoàn thành'].includes(r.status) && Store.freightState(r) !== 'Đã ghi doanh thu', icon: () => 'dollar', label: () => 'Nhập cước',
       run(r, draw) {
         if (!r.vehicle_id) return alert('Đơn hàng chưa gán xe.');
         const ch = TMG_BK.chihoOfOrder(r), own = Store.all('cost_request').filter(c => c.order_id === r.id && c.status !== 'Từ chối' && !Store.isChiHo(c)).reduce((s, c) => s + U.num(c.amount), 0), wait = Store.all('cost_request').filter(c => c.order_id === r.id && ['Chờ duyệt', 'Kế toán đã duyệt'].includes(c.status)).length;
@@ -1482,6 +1485,7 @@
 
     // Nhập "Bảng tổng hợp tháng" (Excel) -> đơn hàng, doanh thu, chi hộ nâng/hạ, chi phí tháng
     importMonth(el) {
+      if (needPrice(el, 'Nhập bảng tổng hợp tháng (Excel)')) return;
       const I = window.TMG_Import, st = PAGES._im = PAGES._im || { parsed: null, file: '', vat: '8%', done: null, busy: false };
       const redraw = () => PAGES.importMonth(el), rate = TMG_vatRate(st.vat);
       const ck = (got, want) => want == null ? '' : got === want ? chip('Khớp TOTAL', 'ok') : chip('Lệch ' + U.money(got - want), 'warn');
@@ -1553,6 +1557,7 @@
 
     // Nhập nhanh nhiều container một lần (gõ hoặc dán từ Excel) -> đơn hàng hoàn thành + doanh thu + chi hộ
     quickOrders(el) {
+      if (needPrice(el, 'Nhập nhanh container')) return;
       const st = PAGES._qo = PAGES._qo || { cust: '', vat: '8%', plate: '', date: U.today(), pick: '', drop: '', freight: '', rows: [] };
       const COLS = [
         ['cont', 'Số container *', 'w'], ['booking', 'Booking', 'w'], ['plate', 'Số xe', ''], ['date', 'Ngày (dd/mm/yyyy)', ''], ['size', 'Cont', 'sel'], ['move', 'X/N/Rỗng', 'sel'],
@@ -1767,17 +1772,18 @@
     if (!CLOUD) { location.hash = '#/m/admin'; return; }
     if (session().role !== 'admin') { el.innerHTML = head('Tài khoản đăng nhập') + '<div class="card"><div class="card-b muted">Chỉ quản trị viên được quản lý tài khoản.</div></div>'; return; }
     el.innerHTML = head('Tài khoản đăng nhập') + '<div class="muted">Đang tải…</div>';
-    let users; try { users = await C.users.list(); } catch (e) { el.innerHTML = head('Tài khoản đăng nhập') + `<div class="card"><div class="card-b" style="color:var(--bad)">${esc(e.message)}</div></div>`; return; }
+    let users, priced = []; try { users = await C.users.list(); priced = await C.users.priceUsers(); } catch (e) { el.innerHTML = head('Tài khoản đăng nhập') + `<div class="card"><div class="card-b" style="color:var(--bad)">${esc(e.message)}</div></div>`; return; }
     const me = session().id; const drivers = Store.all('driver');
     const ts = v => { if (!v) return '—'; const d = new Date(v); return U.date(new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16)); }; // giờ máy chủ (UTC) -> giờ địa phương
     const redraw = () => PAGES.accounts(el);
     const act = async (fn, ok) => { try { await fn(); toast(ok); redraw(); } catch (e) { alert('Lỗi: ' + e.message); } };
     el.innerHTML = head('Tài khoản đăng nhập', 'Tài khoản do máy chủ quản lý. Mật khẩu được mã hoá, không ai xem được — chỉ đặt lại được.', `<button class="btn primary" id="nu">${ic('plus')} Thêm tài khoản văn phòng</button>`) + `<div class="stack">
-      <div class="card" style="overflow:auto"><div class="card-h"><h3>Văn phòng</h3></div><div class="card-b"><table class="grid"><thead><tr><th class="nosort">Họ tên</th><th class="nosort">Email</th><th class="nosort">Vai trò</th><th class="nosort">Đăng nhập gần nhất</th><th class="nosort"></th></tr></thead><tbody>
-        ${users.filter(u => u.role !== 'driver').map(u => `<tr><td class="code">${esc(u.name)}</td><td>${esc(u.email)}</td><td>${chip(ROLE_LABEL[u.role], u.role === 'admin' ? 'info' : '')}</td><td>${ts(u.last_sign_in_at)}</td><td style="text-align:right"><button class="btn sm" data-pw="${u.user_id}">Đặt lại mật khẩu</button> ${u.user_id === me ? '' : `<button class="btn sm danger" data-rm="${u.user_id}">Xoá</button>`}</td></tr>`).join('')}</tbody></table></div></div>
+      <div class="card" style="overflow:auto"><div class="card-h"><h3>Văn phòng</h3></div><div class="card-b"><table class="grid"><thead><tr><th class="nosort">Họ tên</th><th class="nosort">Email</th><th class="nosort">Vai trò</th><th class="nosort">Nhập cước, lương chuyến</th><th class="nosort">Đăng nhập gần nhất</th><th class="nosort"></th></tr></thead><tbody>
+        ${users.filter(u => u.role !== 'driver').map(u => `<tr><td class="code">${esc(u.name)}</td><td>${esc(u.email)}</td><td>${chip(ROLE_LABEL[u.role], u.role === 'admin' ? 'info' : '')}</td><td>${u.role === 'dispatcher' ? `<label style="display:flex;gap:8px"><input type="checkbox" data-price="${u.user_id}" ${priced.includes(u.user_id) ? 'checked' : ''}> Cho phép</label>` : 'Có sẵn quyền'}</td><td>${ts(u.last_sign_in_at)}</td><td style="text-align:right"><button class="btn sm" data-pw="${u.user_id}">Đặt lại mật khẩu</button> ${u.user_id === me ? '' : `<button class="btn sm danger" data-rm="${u.user_id}">Xoá</button>`}</td></tr>`).join('')}</tbody></table></div></div>
       <div class="card" style="overflow:auto"><div class="card-h"><h3>Tài xế</h3><span class="grow"></span><span class="muted" style="font-size:13px">Tài xế đăng nhập App bằng số điện thoại + mã PIN</span></div><div class="card-b"><table class="grid"><thead><tr><th class="nosort">Tài xế</th><th class="nosort">Số điện thoại</th><th class="nosort">Xe phụ trách</th><th class="nosort">Tài khoản</th><th class="nosort"></th></tr></thead><tbody>
         ${drivers.map(d => { const u = users.find(x => x.driver_id === d.id); return `<tr><td class="code">${esc(d.name)}</td><td>${esc(d.phone)}</td><td>${esc(Store.label('vehicle', d.vehicle_id))}</td><td>${u ? chip('Đã cấp', 'ok') + (u.last_sign_in_at ? ` <span class="muted">· ${ts(u.last_sign_in_at)}</span>` : '') : chip('Chưa cấp', 'warn')}</td><td style="text-align:right">${u ? `<button class="btn sm" data-pin="${u.user_id}">Đặt lại PIN</button> <button class="btn sm danger" data-rm="${u.user_id}">Thu hồi</button>` : `<button class="btn sm primary" data-give="${d.id}" ${d.phone ? '' : 'disabled title="Chưa có số điện thoại"'}>Cấp tài khoản</button>`}</td></tr>`; }).join('') || '<tr><td colspan="5"><div class="empty">Chưa có tài xế</div></td></tr>'}</tbody></table></div></div></div>`;
     const askPw = (title, label, min, pattern, done) => overlay(`<form class="modal sm" id="pf"><div class="m-h"><h3>${title}</h3><button type="button" class="btn ghost icon" data-close>${ic('x')}</button></div><div class="m-b"><div class="field"><label>${label}</label><input name="p" type="password" minlength="${min}" ${pattern ? `pattern="${pattern}" inputmode="numeric"` : ''} required autocomplete="new-password"></div></div><div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">Lưu</button></div></form>`, (layer, close) => { $('#pf', layer).onsubmit = e => { e.preventDefault(); const v = new FormData(e.target).get('p'); close(); done(v); }; });
+    $$('[data-price]', el).forEach(b => b.onchange = () => act(() => C.users.setPrice(b.dataset.price, b.checked), b.checked ? 'Đã cấp quyền nhập cước (người đó đăng nhập lại để dùng)' : 'Đã thu hồi quyền nhập cước'));
     $$('[data-pw]', el).forEach(b => b.onclick = () => askPw('Đặt lại mật khẩu', 'Mật khẩu mới (tối thiểu 8 ký tự)', 8, '', v => act(() => C.users.setPassword(b.dataset.pw, v), 'Đã đặt lại mật khẩu')));
     $$('[data-pin]', el).forEach(b => b.onclick = () => askPw('Đặt lại PIN tài xế', 'PIN mới (4–8 chữ số)', 4, '\\d{4,8}', v => act(() => C.users.setPassword(b.dataset.pin, v), 'Đã đặt lại PIN')));
     $$('[data-rm]', el).forEach(b => b.onclick = () => { if (confirm('Xoá tài khoản này? Người dùng sẽ không đăng nhập được nữa (dữ liệu đã nhập vẫn giữ nguyên).')) act(() => C.users.remove(b.dataset.rm), 'Đã xoá tài khoản'); });
@@ -1786,7 +1792,7 @@
         <div class="field"><label>Họ tên</label><input name="n" required></div><div class="field"><label>Email đăng nhập</label><input name="e" type="email" required></div>
         <div class="field"><label>Vai trò</label><select name="r">${['accountant', 'dispatcher', 'admin'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
         <div class="field"><label>Mật khẩu ban đầu (tối thiểu 8 ký tự)</label><input name="p" type="password" minlength="8" required autocomplete="new-password"></div>
-        <div class="hint">Điều vận: xem/sửa mọi dữ liệu nhưng không duyệt chi phí. Kế toán: được duyệt chi. Quản trị viên: toàn quyền, kể cả quản lý tài khoản.</div></div>
+        <div class="hint">Điều vận: tạo đơn, điều xe; không duyệt chi phí, không nhập cước / lương chuyến (trừ khi được cấp quyền). Kế toán: được duyệt chi. Quản trị viên: toàn quyền, kể cả quản lý tài khoản.</div></div>
         <div class="m-f"><button type="button" class="btn" data-close>Huỷ</button><button class="btn primary">Tạo tài khoản</button></div></form>`, (layer, close) => {
       $('#uf', layer).onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); close(); act(() => C.users.create(f.get('e'), f.get('p'), f.get('n'), f.get('r')), 'Đã tạo tài khoản ' + f.get('e')); };
     });

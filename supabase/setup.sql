@@ -26,11 +26,17 @@ create table if not exists public.tmg_profiles (
   driver_id text,
   created_at timestamptz not null default now()
 );
+-- Tài khoản Điều vận được Quản trị viên cấp thêm quyền nhập cước / lương chuyến
+alter table public.tmg_profiles add column if not exists can_price boolean not null default false;
 create table if not exists public.tmg_seq (col text primary key, n bigint not null default 0);
 
 -- ---------- Hàm hỗ trợ phân quyền ----------
 create or replace function public.tmg_role() returns text language sql stable security definer set search_path = public as
 $$ select role from public.tmg_profiles where user_id = auth.uid() $$;
+
+-- Được nhập cước, doanh thu, lương chuyến: Quản trị viên, Kế toán, hoặc Điều vận được cấp quyền
+create or replace function public.tmg_can_price() returns boolean language sql stable security definer set search_path = public as
+$$ select coalesce((select role in ('admin', 'accountant') or (role = 'dispatcher' and can_price) from public.tmg_profiles where user_id = auth.uid()), false) $$;
 
 create or replace function public.tmg_driver() returns text language sql stable security definer set search_path = public as
 $$ select driver_id from public.tmg_profiles where user_id = auth.uid() $$;
@@ -125,13 +131,23 @@ begin
   end if;
   if r is null then raise exception 'Tài khoản chưa được cấp quyền'; end if;
   if new.col in ('salary', 'advance_salary') and r = 'dispatcher' then raise exception 'Chỉ Kế toán / Quản trị viên được nhập lương'; end if;
-  -- Điều vận không được nhập / sửa lương chuyến trên đơn hàng: giữ nguyên số đang có
-  if new.col = 'order' and r = 'dispatcher' then
-    new.data := (new.data - 'trip_wage') || coalesce((select jsonb_build_object('trip_wage', t.data->'trip_wage') from public.tmg_records t where t.col = 'order' and t.id = new.id and t.data ? 'trip_wage'), '{}'::jsonb);
-  end if;
   -- Ứng dụng ghi kiểu upsert nên bước INSERT cũng chạy với bản ghi ĐÃ CÓ => phải tự tìm bản cũ để so sánh
   if tg_op = 'UPDATE' then od := old.data;
   else select data into od from public.tmg_records where col = new.col and id = new.id; end if;
+
+  -- Điều vận chưa được cấp quyền: không nhập / sửa được giá cước, lương chuyến (giữ nguyên số đang có), không tự ghi doanh thu
+  if r = 'dispatcher' and new.col in ('order', 'revenue') and not public.tmg_can_price() then
+    if new.col = 'order' then
+      new.data := (new.data - array['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue', 'trip_wage'])
+        || coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(od) e where e.key in ('freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue', 'trip_wage')), '{}'::jsonb);
+    elsif od is null or (new.data->>'amount') is distinct from (od->>'amount') or (new.data->>'total') is distinct from (od->>'total') then
+      -- ngoại lệ: doanh thu phần mềm tự ghi từ đơn đã có cước do kế toán nhập
+      if not exists (select 1 from public.tmg_records o where o.col = 'order' and o.id = new.data->>'order_id' and nullif(new.data->>'amount', '')::numeric =
+          coalesce(nullif(o.data->>'freight', '')::numeric, 0) + coalesce(nullif(o.data->>'anchor_fee', '')::numeric, 0) + coalesce(nullif(o.data->>'storage_fee', '')::numeric, 0) + coalesce(nullif(o.data->>'extra_fee', '')::numeric, 0)) then
+        raise exception 'Chỉ Kế toán hoặc người được cấp quyền mới nhập được cước / doanh thu';
+      end if;
+    end if;
+  end if;
 
   -- Tài xế: chỉ được sửa đúng các trường App tài xế dùng, trường khác giữ nguyên bản trên máy chủ
   if r = 'driver' then
@@ -273,7 +289,7 @@ create or replace function public.tmg_status() returns jsonb language sql stable
   select jsonb_build_object(
     'ok', true, 'version', 6,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
-    'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email)
+    'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email, 'can_price', public.tmg_can_price())
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()
 $$;
 
@@ -309,6 +325,13 @@ begin
   if p_user <> auth.uid() and coalesce(public.tmg_role(), '') <> 'admin' then raise exception 'Không có quyền'; end if;
   if length(coalesce(p_password, '')) < 4 then raise exception 'Mật khẩu / PIN tối thiểu 4 ký tự'; end if;
   update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf')), updated_at = now() where id = p_user;
+end $$;
+
+create or replace function public.tmg_set_price_perm(p_user uuid, p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(public.tmg_role(), '') <> 'admin' then raise exception 'Chỉ quản trị viên được cấp quyền'; end if;
+  update public.tmg_profiles set can_price = coalesce(p_on, false) where user_id = p_user and role = 'dispatcher';
 end $$;
 
 create or replace function public.tmg_delete_user(p_user uuid) returns void
