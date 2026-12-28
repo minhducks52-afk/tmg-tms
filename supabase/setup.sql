@@ -38,6 +38,17 @@ $$ select role from public.tmg_profiles where user_id = auth.uid() $$;
 create or replace function public.tmg_can_price() returns boolean language sql stable security definer set search_path = public as
 $$ select coalesce((select role in ('admin', 'accountant') or (role = 'dispatcher' and can_price) from public.tmg_profiles where user_id = auth.uid()), false) $$;
 
+-- Doanh thu, lợi nhuận, lương: chỉ Quản trị viên, Kế toán và người được cấp quyền (can_price) đọc / ghi được.
+-- Người khác ở văn phòng (điều vận): không thấy các mục dưới đây; đơn hàng và hồ sơ tài xế chỉ có bản đã bỏ giá cước, lương (order_ops, driver_ops)
+create or replace function public.tmg_money_col(p_col text) returns boolean language sql immutable set search_path = public as
+$$ select p_col in ('revenue', 'invoice', 'customer_payment', 'receipt_voucher', 'op_cost', 'salary', 'advance_salary', 'salary_extra', 'contract_salary', 'payroll', 'time_sheet', 'price_quote', 'contract') $$;
+create or replace function public.tmg_money_keys(p_col text) returns text[] language sql immutable set search_path = public as
+$$ select case p_col when 'order' then array['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue', 'trip_wage', 'hire_cost'] when 'driver' then array['base_salary', 'salary_from', 'salary_to', 'pin'] else '{}'::text[] end $$;
+create or replace function public.tmg_office_can(p_full boolean, p_col text, p_data jsonb) returns boolean language sql immutable set search_path = public as $$
+  select p_col not in ('order_lite', 'wage_lite') and case when p_full then p_col not in ('order_ops', 'driver_ops')
+    else p_col not in ('order', 'driver') and not public.tmg_money_col(p_col) and not (p_col = 'cost_request' and coalesce(p_data->>'pay_method', '') = 'Ứng lương (trừ vào lương)') end
+$$;
+
 create or replace function public.tmg_driver() returns text language sql stable security definer set search_path = public as
 $$ select driver_id from public.tmg_profiles where user_id = auth.uid() $$;
 
@@ -101,15 +112,11 @@ drop policy if exists tmg_sel on public.tmg_records;
 drop policy if exists tmg_ins on public.tmg_records;
 drop policy if exists tmg_upd on public.tmg_records;
 drop policy if exists tmg_del on public.tmg_records;
-create policy tmg_sel on public.tmg_records for select to authenticated using (
-  ((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and col not in ('order_lite', 'wage_lite'))
-  or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_read(col, id, data)));
-create policy tmg_ins on public.tmg_records for insert to authenticated with check (
-  (select public.tmg_role()) in ('admin', 'accountant', 'dispatcher')
-  or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_write(col, id, data)));
+create policy tmg_sel on public.tmg_records for select to authenticated using (((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and public.tmg_office_can((select public.tmg_can_price()), col, data)) or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_read(col, id, data)));
+create policy tmg_ins on public.tmg_records for insert to authenticated with check (((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and public.tmg_office_can((select public.tmg_can_price()), col, data)) or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_write(col, id, data)));
 create policy tmg_upd on public.tmg_records for update to authenticated
-  using ((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_write(col, id, data)))
-  with check ((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_write(col, id, data)));
+  using (((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and public.tmg_office_can((select public.tmg_can_price()), col, data)) or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_write(col, id, data)))
+  with check (((select public.tmg_role()) in ('admin', 'accountant', 'dispatcher') and public.tmg_office_can((select public.tmg_can_price()), col, data)) or ((select public.tmg_role()) = 'driver' and public.tmg_driver_can_write(col, id, data)));
 create policy tmg_del on public.tmg_records for delete to authenticated using ((select public.tmg_role()) = 'admin');
 
 drop policy if exists tmg_prof_sel on public.tmg_profiles;
@@ -127,7 +134,7 @@ begin
   -- mã bản ghi chỉ gồm chữ, số và _ : . - (chặn gài mã độc vào màn hình văn phòng)
   if new.id !~ '^[A-Za-z0-9_:.-]{1,80}$' or new.col !~ '^[a-z_]{1,40}$' then raise exception 'Mã bản ghi không hợp lệ'; end if;
   -- bản rút gọn đơn hàng: chỉ máy chủ tự ghi (xem tmg_order_lite)
-  if new.col in ('order_lite', 'wage_lite') then
+  if new.col in ('order_lite', 'wage_lite', 'order_ops', 'driver_ops') then
     if pg_trigger_depth() > 1 or current_setting('tmg.setup', true) = '1' then return new; end if;
     raise exception 'Không được ghi trực tiếp mục này';
   end if;
@@ -140,8 +147,8 @@ begin
   -- Điều vận chưa được cấp quyền: không nhập / sửa được giá cước, lương chuyến (giữ nguyên số đang có), không tự ghi doanh thu
   if r = 'dispatcher' and new.col in ('order', 'revenue') and not public.tmg_can_price() then
     if new.col = 'order' then
-      new.data := (new.data - array['freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue', 'trip_wage'])
-        || coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(od) e where e.key in ('freight', 'anchor_fee', 'storage_fee', 'extra_fee', 'vat', 'revenue', 'trip_wage')), '{}'::jsonb);
+      new.data := (new.data - public.tmg_money_keys('order'))
+        || coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(od) e where e.key = any(public.tmg_money_keys('order'))), '{}'::jsonb);
     elsif od is null or (new.data->>'amount') is distinct from (od->>'amount') or (new.data->>'total') is distinct from (od->>'total') then
       -- ngoại lệ: doanh thu phần mềm tự ghi từ đơn đã có cước do kế toán nhập
       if not exists (select 1 from public.tmg_records o where o.col = 'order' and o.id = new.data->>'order_id' and nullif(new.data->>'amount', '')::numeric =
@@ -149,6 +156,10 @@ begin
         raise exception 'Chỉ Kế toán hoặc người được cấp quyền mới nhập được cước / doanh thu';
       end if;
     end if;
+  end if;
+
+  if r = 'dispatcher' and new.col = 'driver' and not public.tmg_can_price() then
+    new.data := (new.data - public.tmg_money_keys('driver')) || coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(od) e where e.key = any(public.tmg_money_keys('driver'))), '{}'::jsonb);
   end if;
 
   -- Tài xế: chỉ được sửa đúng các trường App tài xế dùng, trường khác giữ nguyên bản trên máy chủ
@@ -217,11 +228,17 @@ create or replace function public.tmg_after_write() returns trigger language plp
 declare wid text;  -- mã bản ghi lương chuyến
 begin
   if tg_op = 'DELETE' then
+    if old.col in ('order', 'driver') then delete from public.tmg_records where col = old.col || '_ops' and id = old.id; end if;
     if old.col = 'order' then delete from public.tmg_records where (col = 'order_lite' and id = old.id) or (col = 'wage_lite' and data->>'order_id' = old.id); end if;
     return null;
   end if;
   if new.col = 'order' then
     insert into public.tmg_records (col, id, data) values ('order_lite', new.id, public.tmg_order_brief(new.data))
+      on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
+  end if;
+  -- Bản không có giá cước / lương cho điều vận chưa được cấp quyền
+  if new.col in ('order', 'driver') then
+    insert into public.tmg_records (col, id, data) values (new.col || '_ops', new.id, new.data - public.tmg_money_keys(new.col))
       on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
   end if;
   -- Lương chuyến: tách riêng cho đúng tài xế của đơn (không nằm trong order_lite vì người chạy cùng xe đọc được)
@@ -263,8 +280,20 @@ begin
 end $$;
 drop trigger if exists tmg_after_write on public.tmg_records;
 create trigger tmg_after_write after insert or update or delete on public.tmg_records for each row execute function public.tmg_after_write();
+-- Điều vận chưa được cấp quyền lưu đơn hàng / hồ sơ tài xế qua hàm này (không đọc được bản gốc nên không ghi thẳng);
+-- giá cước, lương đang có trên máy chủ được giữ nguyên (tmg_before_write)
+create or replace function public.tmg_ops_write(p_rows jsonb) returns void language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(public.tmg_role(), '') <> 'dispatcher' then raise exception 'Không có quyền'; end if;
+  if exists (select 1 from jsonb_array_elements(p_rows) x where coalesce(x->>'col', '') not in ('order', 'driver')) then raise exception 'Mục không hợp lệ'; end if;
+  insert into public.tmg_records (col, id, data) select x->>'col', x->>'id', x->'data' from jsonb_array_elements(p_rows) x
+    on conflict (col, id) do update set data = excluded.data;
+end $$;
+
 -- Tạo bản rút gọn cho các đơn đang có
 select set_config('tmg.setup', '1', false);
+insert into public.tmg_records (col, id, data) select col || '_ops', id, data - public.tmg_money_keys(col) from public.tmg_records where col in ('order', 'driver')
+  on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
 insert into public.tmg_records (col, id, data) select 'order_lite', id, public.tmg_order_brief(data) from public.tmg_records where col = 'order'
   on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
 select set_config('tmg.setup', '', false);
@@ -299,7 +328,7 @@ revoke all on function public._tmg_check_password(text, text) from public, anon,
 
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 8,
+    'ok', true, 'version', 9,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email, 'can_price', public.tmg_can_price())
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()

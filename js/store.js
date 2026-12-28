@@ -176,7 +176,12 @@
   // Lỗi tạm thời (mạng, máy chủ bận, phiên hết hạn): giữ lại trong hàng đợi để gửi lại. Còn lại là máy chủ từ chối thật (VD: không có quyền)
   const isRetry = (e, status) => isNetErr(e) || !status || status === 401 || status === 408 || status === 429 || status >= 500 || /^PGRST(00|30)/.test(e.code || '');
   // Ghi dữ liệu nhận từ máy chủ vào bản sao trên máy (không xếp hàng gửi lại)
+  // Điều vận chưa được cấp quyền xem doanh thu: máy chủ chỉ gửi bản đơn hàng / tài xế đã bỏ giá cước, lương (order_ops, driver_ops)
+  const opsView = p => CLOUD_ON && !IS_DRIVER_APP && !!p && p.role === 'dispatcher' && !p.can_price && (p.version || 0) >= 9;
+  const fromOps = r => /^(order|driver)_ops$/.test(r.col) ? Object.assign({}, r, { col: r.col.slice(0, -4) }) : r;
   function applyRemote(rows, deletes) {
+    if (opsView(Cloud.profile)) { rows = rows.map(fromOps); deletes = (deletes || []).map(fromOps); }
+    else { rows = rows.filter(r => !/_ops$/.test(r.col)); deletes = (deletes || []).filter(r => !/_ops$/.test(r.col)); }
     const pend = new Set(readJSON(OKEY, []).map(o => o.k));
     const byCol = {};
     // Mã bản ghi lạ (có dấu nháy, ngoặc…) có thể là mã độc: bỏ qua, không đưa lên màn hình
@@ -226,13 +231,15 @@
       const st = await Cloud.status();
       if (!st || !st.role) { Cloud.signOut(); throw new Error('Tài khoản chưa được cấp quyền sử dụng hệ thống'); }
       const prev = readJSON(MKEY, {});
-      if (prev.owner && prev.owner !== user.id) { // máy dùng chung: xoá bản sao của người trước
+      // Quyền xem doanh thu vừa được cấp / thu hồi: xoá bản sao cũ, lấy lại đúng phần được xem
+      const view = opsView(st) ? 'ops' : 'full', flip = prev.owner === user.id && (prev.view || 'full') !== view;
+      if (prev.owner && (prev.owner !== user.id || flip)) { // máy dùng chung: xoá bản sao của người trước
         // thay đổi chưa gửi của người trước được cất riêng, gửi tiếp khi người đó đăng nhập lại trên máy này
         const left = readJSON(OKEY, []); if (left.length) writeJSON(OKEY + ':' + prev.owner, readJSON(OKEY + ':' + prev.owner, []).concat(left));
         colKeys().forEach(c => localStorage.removeItem(CP + c)); localStorage.removeItem(OKEY);
         mem = { meta: { __v: SCHEMA_VERSION, __seq: {}, settings: {} }, cols: {} }; writeJSON(MKEY, mem.meta); Object.keys(views).forEach(bump);
       }
-      saveMeta(m => { m.owner = user.id; m.profile = st; });
+      saveMeta(m => { m.owner = user.id; m.profile = st; m.view = view; });
       const mine = readJSON(OKEY + ':' + user.id, []);
       if (mine.length) { writeJSON(OKEY, mine.concat(readJSON(OKEY, []))); localStorage.removeItem(OKEY + ':' + user.id); }
       Cloud.user = user; Cloud.profile = st; Cloud.error = '';
@@ -306,7 +313,7 @@
         for (let i = 0; i < ob.length; i += 200) {
           const batch = ob.slice(i, i + 200), ups = batch.filter(o => o.t === 'up'), dels = batch.filter(o => o.t === 'del');
           if (ups.length) {
-            const { error, status } = await Cloud.client.from('tmg_records').upsert(ups.map(o => ({ col: o.col, id: o.id, data: o.data })), { onConflict: 'col,id', returning: 'minimal' });
+            const { error, status } = await Cloud.upsert(ups);
             if (error) { if (isRetry(error, status)) throw error; for (const o of ups) await Cloud.sendOne(o); } else dequeue(ups);
           }
           for (const o of dels) { const { error, status } = await Cloud.client.from('tmg_records').delete().eq('col', o.col).eq('id', o.id); if (error && isRetry(error, status)) throw error; dequeue([o]); }
@@ -314,9 +321,14 @@
         }
       } finally { Cloud._flushing = false; Cloud.emit(); }
     },
+    async upsert(ops) {
+      const rows = ops.map(o => ({ col: o.col, id: o.id, data: o.data })), via = opsView(Cloud.profile) ? rows.filter(r => r.col === 'order' || r.col === 'driver') : [], rest = rows.filter(r => !via.includes(r));
+      if (via.length) { const r = await Cloud.client.rpc('tmg_ops_write', { p_rows: via }); if (r.error) return r; }
+      return rest.length ? Cloud.client.from('tmg_records').upsert(rest, { onConflict: 'col,id', returning: 'minimal' }) : { error: null, status: 200 };
+    },
     // Gửi từng bản ghi khi cả lô bị từ chối, để tách bản ghi lỗi (VD: không có quyền)
     async sendOne(o) {
-      const { error, status } = await Cloud.client.from('tmg_records').upsert([{ col: o.col, id: o.id, data: o.data }], { onConflict: 'col,id', returning: 'minimal' });
+      const { error, status } = await Cloud.upsert([o]);
       if (error && isRetry(error, status)) throw error;
       dequeue([o]);
       if (error) {

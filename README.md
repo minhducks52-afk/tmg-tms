@@ -41,7 +41,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - **Số dư tạm ứng âm**: tài xế chi vượt tiền ứng vẫn gửi và duyệt được; số âm = tài xế chi hộ công ty, phiếu ứng sau tự trừ (*Phiếu chi → Số dư tạm ứng tài xế*)
 - **Duyệt chi phí**: sửa được khoản chi, số tiền, số HĐ, đơn hàng ngay trong hộp duyệt; phí nâng / hạ duyệt xong tự điền vào đơn
 - **Theo dõi dầu** (*Vận hành → Theo dõi dầu*): đầu kỳ + đổ thêm − cuối kỳ, so với dầu tính trên từng đơn
-- **Quyền nhập cước / lương chuyến**: Kế toán, Quản trị viên; Điều vận chỉ khi được cấp (*Quản trị → Tài khoản đăng nhập*). Tài xế không bao giờ nhập hay thấy cước
+- **Quyền xem doanh thu, lợi nhuận, lương và nhập cước**: Kế toán, Quản trị viên; Điều vận chỉ khi được cấp (*Quản trị → Tài khoản đăng nhập*). Tài xế không bao giờ nhập hay thấy cước
 - **Lương**: đơn hàng có ô *Lương chuyến của tài xế*; App hiện lương chuyến, lương cố định và tạm tính tháng của **chính tài xế đó** (máy chủ chỉ gửi cho đúng người, cần phiên bản 6)
 - **Đơn mới**: văn phòng bấm *Vận hành → Đơn hàng & chuyến xe → Tạo đơn nhanh*; tài xế tiếp nhận trên App (tự tạo chuyến), nhập số container và chi phí ngay trên đơn đó (cần máy chủ phiên bản 5)
 - **Xoá đề nghị**: văn phòng chưa duyệt thì tài xế tự xoá; đã duyệt thì gửi yêu cầu, văn phòng đồng ý mới xoá. Đều ghi trong *Quản trị → Nhật ký* (cần máy chủ phiên bản 4)
