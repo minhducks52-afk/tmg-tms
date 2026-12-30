@@ -251,12 +251,16 @@
   function makeTrip(o, user) {
     const st = S(); if (!o || !o.vehicle_id || st.tripOf(o.id)) return null;
     const v = st.get('vehicle', o.vehicle_id) || {}, status = o.status === 'Hoàn thành' ? 'Hoàn thành' : o.status === 'Đang vận chuyển' ? 'Đang chạy' : 'Chưa bắt đầu';
+    // Đang chờ tài xế bấm nhận mà văn phòng tự lập chuyến: coi như đã nhận, không để đơn treo ở "Chờ tài xế xác nhận"
+    if (o.status === 'Chờ tài xế xác nhận') st.update('order', o.id, { status: 'Chờ nhận hàng', driver_id: o.driver_id || v.driver_id || '' }, user);
     return st.insert('route', { code: st.nextCode('route', 'CX'), type: o.move_type === 'Rỗng' ? 'Chuyến rỗng' : 'Chuyến có hàng', move_type: o.move_type || '', status, approve: 'Chưa phê duyệt', settle: 'Chưa quyết toán', vehicle_id: o.vehicle_id, driver_id: o.driver_id || v.driver_id || '', order_ids: [o.id], from_location: o.pickup_location || '', stuff_place: o.stuff_place || '', to_location: o.drop_location || '', pickup_date: o.pickup_date || U.today(), drop_date: status === 'Hoàn thành' ? o.drop_date || o.pickup_date || U.today() : '' }, user);
   }
   // Xoá / khôi phục đơn thì chuyến 1 đơn của nó đi theo (chuyến đã quyết toán được giữ lại)
-  function dropTrips(o, user) { const st = S(); st.all('route').filter(r => (r.order_ids || []).length === 1 && r.order_ids[0] === o.id && r.settle !== 'Đã quyết toán').forEach(r => { st.update('route', r.id, { del_with: o.id }, user); st.remove('route', r.id, user); });
+  function dropTrips(o, user) { const st = S(); st.all('route').filter(r => (r.order_ids || []).length === 1 && r.order_ids[0] === o.id && r.settle !== 'Đã quyết toán').forEach(r => { st.update('route', r.id, { del_with: o.id }, user); st.remove('route', r.id, user);
+      // Xoá đơn đang chạy thì trả xe về "Xe trống"
+      const v = r.status === 'Đang chạy' && st.get('vehicle', r.vehicle_id); if (v && v.state === 'Xe đang vận chuyển' && !st.all('route').some(x => x.vehicle_id === v.id && x.status === 'Đang chạy')) st.update('vehicle', v.id, { state: 'Xe trống' }, user); });
     // Doanh thu tự ghi và chi hộ nhập trên đơn cũng đi theo (khoản tài xế đã chi thật và khoản khách đã trả thì giữ)
-    [['revenue', r => isAuto(r)], ['chi_ho', r => !r.cost_request_id]].forEach(([k, ok]) => st.all(k).filter(r => r.order_id === o.id && ok(r) && !st.paidOf(k, r.id)).forEach(r => { st.update(k, r.id, { del_with: o.id }, user); st.remove(k, r.id, user); })); }
+    if (!(st.isOps && st.isOps())) [['revenue', r => isAuto(r)], ['chi_ho', r => !r.cost_request_id]].forEach(([k, ok]) => st.all(k).filter(r => r.order_id === o.id && ok(r) && !st.paidOf(k, r.id)).forEach(r => { st.update(k, r.id, { del_with: o.id }, user); st.remove(k, r.id, user); })); }
   function backTrips(o, user) { const st = S(); st.trash().filter(x => ['route', 'revenue', 'chi_ho'].includes(x.col) && x.rec.del_with === o.id).forEach(x => { st.restore(x.col, x.rec.id, user); st.update(x.col, x.rec.id, { del_with: '' }, user); }); }
   const orderFor = r => { const o = r.order_id && S().get('order', r.order_id); return o && !o._deleted ? o : S().all('order').find(x => x.status !== 'Hủy' && sameCont(x, r.cont_no, r.date)); };
   // Kế toán duyệt là vào chi hộ + đơn hàng ngay (chi tiền vẫn cần Quản trị viên xác nhận); Quản trị viên từ chối thì tự gỡ.
@@ -294,7 +298,8 @@
     if (o.status === 'Hoàn thành' && base > 0 && o.vehicle_id) {
       const vat = o.vat || '8%', total = base + Math.round(base * rateOf(vat));
       if (!rv) {
-        st.insert('revenue', { code: st.nextCode('revenue', 'DT'), date: dOf(o) || U.today(), type: 'Cước vận chuyển', vehicle_id: o.vehicle_id, driver_id: o.driver_id || '', customer_id: o.customer_id, order_id: o.id, amount: base, vat, total, invoice_ref: o.invoice_ref || '', collect: 'Công nợ', status: 'Đã xác nhận', source: 'Web', auto: 1, note: 'Cont ' + (o.order_no || '') }, user);
+        const rid = 'rv_' + o.id; // mã cố định theo đơn: hai máy cùng ghi thì vẫn chỉ có một
+        st.insert('revenue', { id: st.get('revenue', rid) ? U.uid() : rid, code: st.nextCode('revenue', 'DT'), date: dOf(o) || U.today(), type: 'Cước vận chuyển', vehicle_id: o.vehicle_id, driver_id: o.driver_id || '', customer_id: o.customer_id, order_id: o.id, amount: base, vat, total, invoice_ref: o.invoice_ref || '', collect: 'Công nợ', status: 'Đã xác nhận', source: 'Web', auto: 1, note: 'Cont ' + (o.order_no || '') }, user);
         out.revenue = 'tạo';
       } else {
         const p = {};
@@ -308,6 +313,13 @@
     return out;
   }
 
+  // Tài xế / điều vận bấm hoàn thành đơn đã có cước sẵn: máy kế toán, quản trị viên tự ghi doanh thu. Doanh thu đã bị xoá tay thì không ghi lại
+  function catchUp() {
+    const st = S(), has = new Set(st.all('revenue').concat(st.trash().filter(x => x.col === 'revenue').map(x => x.rec)).map(r => r.order_id));
+    const l = st.all('order').filter(o => o.status === 'Hoàn thành' && o.vehicle_id && !has.has(o.id) && num(o.freight) + num(o.anchor_fee) + num(o.storage_fee) + num(o.extra_fee) > 0);
+    l.forEach(o => syncOrder(o)); return l.length;
+  }
+
   // Số hóa đơn của bảng kê -> gắn cho doanh thu / chi hộ / đơn chưa có số hóa đơn
   function stampInvoiceNo(inv) {
     const no = String(inv.invoice_no || '').trim(); if (!no) return 0;
@@ -317,5 +329,5 @@
     return n;
   }
 
-  global.TMG_BK = { rows, pages, html, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, custDoc, stampInvoiceNo, plateKey, nameKey };
+  global.TMG_BK = { rows, pages, html, ordersOf, chihoOf, periodText, excel, fileName, syncOrder, catchUp, syncRequest, mergeApp, absorbQuick, syncRoute, syncRoutesOf, makeTrip, dropTrips, backTrips, orderFor, chihoOfOrder, custDoc, stampInvoiceNo, plateKey, nameKey };
 })(window);

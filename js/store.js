@@ -786,6 +786,8 @@
     return its.length ? its.reduce((s, x) => s + x.paid, 0) : Store.all('receipt_voucher').filter(x => x.invoice_id === inv.id).reduce((s, x) => s + U.num(x.amount), 0);
   };
   Store.invoiceState = inv => { const p = Store.invoicePaid(inv), t = U.num(inv.total) || U.num(inv.amount); return p <= 0 ? 'Chưa thanh toán' : p >= t ? 'Đã thanh toán' : 'Thanh toán chưa đủ'; };
+  // Máy này đang xem bản không có tiền (điều vận): việc gỡ / trả doanh thu do máy chủ làm
+  Store.isOps = () => !!CLOUD_ON && opsView(Cloud.profile);
   Store.paidOf = (t, id) => { const x = Store.receivables().byKey.get(t + '|' + id); return x ? x.paid : 0; };
 
   /* ---- Phiếu chi tạm ứng cho tài xế: trừ dần theo chi phí / dầu tài xế nhập "Trừ vào tạm ứng" ---- */

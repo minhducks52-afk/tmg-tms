@@ -238,6 +238,19 @@ begin
     insert into public.tmg_records (col, id, data) values ('order_lite', new.id, public.tmg_order_brief(new.data))
       on conflict (col, id) do update set data = excluded.data where public.tmg_records.data is distinct from excluded.data;
   end if;
+  -- Điều vận không thấy doanh thu nên máy họ không tự gỡ được: xoá / huỷ đơn thì máy chủ đưa doanh thu tự ghi và chi hộ nhập trên đơn vào thùng rác,
+  -- khôi phục đơn thì trả lại. Khách đã từng trả tiền thì giữ nguyên để kế toán xem (mục Kiểm tra thất thoát sẽ báo)
+  if new.col = 'order' and tg_op = 'UPDATE' and public.tmg_role() = 'dispatcher' and not public.tmg_can_price() then
+    if (new.data ? '_deleted' or new.data->>'status' is distinct from 'Hoàn thành') and not (old.data ? '_deleted') then
+      update public.tmg_records r set data = r.data || jsonb_build_object('del_with', new.id, '_deleted', to_char(now() at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS'), '_deleted_by', coalesce(new.data->>'_deleted_by', new.data->>'updated_by', ''))
+        where r.data->>'order_id' = new.id and not (r.data ? '_deleted')
+          and ((r.col = 'revenue' and (coalesce(r.data->>'auto', '') <> '' or coalesce(r.data->>'note', '') like 'Cont %')) or (r.col = 'chi_ho' and new.data ? '_deleted' and coalesce(r.data->>'cost_request_id', '') = ''))
+          and not exists (select 1 from public.tmg_records p where p.col in ('customer_payment', 'receipt_voucher') and not (p.data ? '_deleted') and p.data->>'customer_id' = r.data->>'customer_id');
+    elsif not (new.data ? '_deleted') then
+      update public.tmg_records r set data = r.data - '_deleted' - '_deleted_by' - 'del_with'
+        where r.data->>'del_with' = new.id and r.data ? '_deleted' and ((r.col = 'revenue' and new.data->>'status' = 'Hoàn thành') or (r.col = 'chi_ho' and old.data ? '_deleted'));
+    end if;
+  end if;
   -- Bản không có giá cước / lương cho điều vận chưa được cấp quyền
   if new.col in ('order', 'driver') then
     insert into public.tmg_records (col, id, data) values (new.col || '_ops', new.id, new.data - public.tmg_money_keys(new.col))
@@ -337,7 +350,7 @@ revoke all on function public._tmg_check_password(text, text) from public, anon,
 
 create or replace function public.tmg_status() returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'ok', true, 'version', 10,
+    'ok', true, 'version', 11,
     'has_admin', exists (select 1 from public.tmg_profiles where role = 'admin'),
     'role', p.role, 'name', p.name, 'driver_id', p.driver_id, 'email', p.email, 'can_price', public.tmg_can_price())
   from (select 1) x left join public.tmg_profiles p on p.user_id = auth.uid()
@@ -360,7 +373,13 @@ create or replace function public.tmg_create_user(p_email text, p_password text,
 language plpgsql security definer set search_path = public as $$
 declare uid uuid;
 begin
-  if coalesce(public.tmg_role(), '') <> 'admin' then raise exception 'Chỉ quản trị viên được tạo tài khoản'; end if;
+  if coalesce(public.tmg_role(), '') not in ('admin', 'dispatcher') then raise exception 'Chỉ quản trị viên được tạo tài khoản'; end if;
+  -- Điều vận: chỉ cấp tài khoản cho tài xế có hồ sơ, đúng số điện thoại trong hồ sơ. Không tạo được tài khoản văn phòng
+  if public.tmg_role() = 'dispatcher' then
+    if p_role is distinct from 'driver' then raise exception 'Điều vận chỉ được tạo tài khoản tài xế'; end if;
+    if not exists (select 1 from public.tmg_records where col = 'driver' and id = p_driver_id and not (data ? '_deleted')
+        and lower(trim(p_email)) = 'tx' || regexp_replace(coalesce(data->>'phone', ''), '\D', '', 'g') || '@taixe.tmgtms.vn' and coalesce(data->>'phone', '') ~ '\d') then raise exception 'Không thấy hồ sơ tài xế, hoặc số điện thoại không khớp hồ sơ'; end if;
+  end if;
   if p_role not in ('admin', 'accountant', 'dispatcher', 'driver') then raise exception 'Vai trò không hợp lệ'; end if;
   if p_role = 'driver' and coalesce(p_driver_id, '') = '' then raise exception 'Thiếu tài xế'; end if;
   if p_role = 'driver' and exists (select 1 from public.tmg_profiles where driver_id = p_driver_id) then raise exception 'Tài xế này đã có tài khoản'; end if;
@@ -396,9 +415,10 @@ end $$;
 create or replace function public.tmg_list_users() returns table (user_id uuid, email text, name text, role text, driver_id text, last_sign_in_at timestamptz, created_at timestamptz)
 language plpgsql stable security definer set search_path = public, auth as $$
 begin
-  if coalesce(public.tmg_role(), '') <> 'admin' then raise exception 'Chỉ quản trị viên'; end if;
+  if coalesce(public.tmg_role(), '') not in ('admin', 'dispatcher') then raise exception 'Chỉ quản trị viên'; end if;
+  -- Điều vận chỉ thấy tài khoản tài xế
   return query select p.user_id, p.email, p.name, p.role, p.driver_id, u.last_sign_in_at, p.created_at
-    from public.tmg_profiles p join auth.users u on u.id = p.user_id order by p.created_at;
+    from public.tmg_profiles p join auth.users u on u.id = p.user_id where public.tmg_role() = 'admin' or p.role = 'driver' order by p.created_at;
 end $$;
 
 -- ---------- Số thứ tự mã chứng từ (không trùng giữa các máy) ----------
