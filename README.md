@@ -42,6 +42,7 @@ Không cần cài đặt, không cần máy chủ: HTML/CSS/JavaScript thuần, 
 - **Duyệt chi phí**: sửa được khoản chi, số tiền, số HĐ, đơn hàng ngay trong hộp duyệt; phí nâng / hạ duyệt xong tự điền vào đơn
 - **Theo dõi dầu** (*Vận hành → Theo dõi dầu*): đầu kỳ + đổ thêm − cuối kỳ, so với dầu tính trên từng đơn
 - **Depot / yêu cầu cho tài xế**: *Vận hành → Depot / địa điểm* lưu link Google Maps, điện thoại, điều kiện và giá gửi cont rỗng; nút *Gửi yêu cầu cho tài xế* (hạ tạm depot, lấy cont…) hiện ngay trên App. App đọc số cont từ ảnh phiếu EIR bằng Tesseract chạy trên điện thoại (`js/ocr.js`, `js/vendor/ocr`)
+- **Sao lưu mỗi đêm** (`supabase/backup.sql`): 2 giờ sáng máy chủ tự chép dữ liệu vào `tmg_backup.daily`, giữ 14 ngày. Không gồm ảnh; vẫn cần tải file sao lưu định kỳ
 - **Quyền xem doanh thu, lợi nhuận, lương và nhập cước**: Kế toán, Quản trị viên; Điều vận chỉ khi được cấp (*Quản trị → Tài khoản đăng nhập*). Tài xế không bao giờ nhập hay thấy cước
 - **Lương**: đơn hàng có ô *Lương chuyến của tài xế*; App hiện lương chuyến, lương cố định và tạm tính tháng của **chính tài xế đó** (máy chủ chỉ gửi cho đúng người, cần phiên bản 6)
 - **Đơn mới**: văn phòng bấm *Vận hành → Đơn hàng & chuyến xe → Tạo đơn nhanh*; tài xế tiếp nhận trên App (tự tạo chuyến), nhập số container và chi phí ngay trên đơn đó (cần máy chủ phiên bản 5)
