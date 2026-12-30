@@ -822,6 +822,9 @@
   Store.orderName = o => !o ? '' : [o.name, o.order_no].filter(Boolean).join(' · ') || o.code || '';
   // Tên 3 điểm của tuyến theo loại hàng. Xuất: lấy rỗng -> kho đóng -> hạ; Nhập: lấy hàng -> rút hàng -> trả rỗng
   Store.pointNames = move => ({ 'Nhập': ['Điểm lấy hàng', 'Điểm rút hàng', 'Nơi trả rỗng'], 'Rỗng': ['Nơi lấy rỗng', '', 'Nơi hạ rỗng'], 'Nội địa': ['Điểm lấy hàng', 'Điểm dừng', 'Điểm trả hàng'] }[move] || ['Nơi lấy rỗng', 'Kho đóng hàng', 'Điểm hạ']);
+  // Link chỉ đường của 1 nơi: ưu tiên link Google Maps đã lưu, không có thì tìm theo tên + địa chỉ
+  Store.mapUrl = l => { const u = String((l || {}).map_url || '').trim(), x = u && !/^[a-z]+:/i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u) ? 'https://' + u : u; return /^https?:\/\//i.test(x) ? x : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([(l || {}).name, (l || {}).address, (l || {}).province].filter(Boolean).join(', ')); };
+  Store.telOf = p => { const m = /\+?\d[\d .-]{6,}\d/.exec(p || ''); return m ? m[0].replace(/[^\d+]/g, '') : ''; };
   Store.pointsOf = (move, a, b, c) => { const n = Store.pointNames(move); return [[n[0], Store.label('location', a)], [n[1] || 'Kho hàng', b || ''], [n[2], Store.label('location', c)]].filter((x, i) => i !== 1 || n[1] || x[1]); };
   // Tuyến của chuyến: chuyến 1 đơn thì lấy theo đơn (văn phòng sửa đơn là App đổi theo), điểm nào đơn chưa có thì lấy ở chuyến
   Store.routePoints = (r, orders) => { const o = orders && orders.length === 1 ? orders[0] : {}; return Store.pointsOf(o.move_type || r.move_type || (r.type === 'Chuyến rỗng' ? 'Rỗng' : ''), o.pickup_location || r.from_location, o.stuff_place || r.stuff_place, o.drop_location || r.to_location); };

@@ -367,7 +367,14 @@
   def('route_tolls', 'Chi phí qua trạm', 'Định mức', [f('name', 'Tên trạm', 'text', { required: true }), f('road_id', 'Tuyến', 'ref', { ref: 'road' }), f('vehicle_group', 'Chủng loại xe', 'ref', { ref: 'vehicle_group' }), f('price', 'Giá vé', 'money')]);
 
   /* ===== DANH MỤC ===== */
-  def('location', 'Địa điểm', 'Danh mục', [f('code', 'Mã', 'code', { prefix: 'DD' }), f('name', 'Tên địa điểm', 'text', { required: true }), f('type', 'Loại địa điểm', 'select', { options: ['Kho', 'Cảng', 'Nhà máy', 'Cửa khẩu', 'Bãi xe', 'Khác'] }), f('province', 'Tỉnh/TP'), f('address', 'Địa chỉ')]);
+  def('location', 'Depot / địa điểm', 'Vận hành', [
+    f('code', 'Mã', 'code', { prefix: 'DD' }), f('name', 'Tên depot / địa điểm', 'text', { required: true, hint: 'Tên này dùng chung với điểm lấy, hạ cont trong đơn hàng' }),
+    f('type', 'Loại', 'select', { options: ['Depot', 'Cảng', 'Kho', 'Nhà máy', 'Cửa khẩu', 'Bãi xe', 'Khác'], def: 'Depot' }),
+    f('map_url', 'Link Google Maps', 'text', { list: false, hint: 'Google Maps → Chia sẻ → Sao chép đường liên kết, rồi dán vào đây' }),
+    f('address', 'Địa chỉ'), f('province', 'Tỉnh/TP', 'text', { list: false }), f('phone', 'Số điện thoại'), f('contact', 'Người liên hệ', 'text', { list: false }), f('hours', 'Giờ làm việc', 'text', { list: false, hint: 'VD: 24/24, hoặc 7:00 - 22:00' }),
+    f('empty_terms', 'Điều kiện gửi cont rỗng', 'textarea', { hint: 'VD: Nhận cont hãng EMC, YML; cần lệnh trả rỗng; miễn phí 5 ngày đầu' }),
+    f('price_day', 'Giá gửi 1 ngày (đ)', 'money'), f('note', 'Ghi chú', 'textarea', { list: false })
+  ], { note: 'Tài xế bấm nút chỉ đường trên App sẽ mở đúng link Google Maps nhập ở đây.' });
   def('goods_type', 'Hàng hóa', 'Danh mục', [f('name', 'Tên hàng hóa', 'text', { required: true }), f('unit', 'Đơn vị', 'select', { options: ['Tấn', 'Kg', 'Khối', 'Kiện', 'Pallet', 'Container'] }), f('note', 'Ghi chú')]);
   def('cost_category', 'Thu chi (khoản mục)', 'Danh mục', [
     f('name', 'Tên khoản mục', 'text', { required: true }),
@@ -390,14 +397,14 @@
   const MENU = [
     { id: 'dashboard', title: 'Tổng quan', icon: 'home', page: 'dashboard' },
     // Đơn hàng và chuyến xe xem chung ở mục "order". Không còn trên menu: route (mở từ đơn), order_customer, shipping_order (trùng chức năng)
-    { title: 'Vận hành', icon: 'truck', items: ['order', { id: 'cust_orders', title: 'Đơn gửi khách', page: 'custOrders' }, { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, { id: 'board', title: 'Bảng điều vận', page: 'board' }, 'route_fuel', { id: 'fuel_track', title: 'Theo dõi dầu', page: 'fuelTrack' }, 'document'] },
+    { title: 'Vận hành', icon: 'truck', items: ['order', { id: 'cust_orders', title: 'Đơn gửi khách', page: 'custOrders' }, { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, { id: 'board', title: 'Bảng điều vận', page: 'board' }, { id: 'depot', title: 'Depot / địa điểm', page: 'depot' }, 'route_fuel', { id: 'fuel_track', title: 'Theo dõi dầu', page: 'fuelTrack' }, 'document'] },
     { title: 'Doanh thu & Chi phí', icon: 'money', items: ['revenue', 'invoice', 'chi_ho', { id: 'receivable', title: 'Công nợ & thanh toán', page: 'receivable' }, 'customer_payment', 'cost_request', 'op_cost', 'payment_voucher', { id: 'import_month', title: 'Nhập bảng tổng hợp tháng (Excel)', page: 'importMonth' }] },
     { title: 'Báo cáo', icon: 'chart', items: [{ id: 'audit', title: 'Kiểm tra thất thoát', page: 'audit' }, { id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu, chi phí tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },
     { title: 'Tài xế', icon: 'user', items: ['driver', 'vehicle_team', 'advance_salary', 'salary_extra', 'salary', 'contract_salary', 'incident'] },
     { title: 'Xe', icon: 'car', items: ['vehicle', 'vehicle_group', 'contractor', 'trailer', 'container', 'repair_ticket', 'accessory', 'vehicle_tire', 'assets'] },
     { title: 'Khách hàng', icon: 'id', items: [{ id: 'cust_ledger', title: 'Đơn hàng theo khách', page: 'custLedger' }, 'customer', 'project', 'contract', 'contact', 'customer_group'] },
     { title: 'Định mức', icon: 'cash', items: ['road', 'road_schedule', 'price_quote', 'quota', 'fuel_quota', 'payroll', 'route_tolls'] },
-    { title: 'Danh mục', icon: 'list', items: ['location', 'goods_type', 'cost_category', 'transportation_type', 'department'] },
+    { title: 'Danh mục', icon: 'list', items: ['goods_type', 'cost_category', 'transportation_type', 'department'] },
     { title: 'Quản trị', icon: 'users', items: ['admin', 'role', 'activity_log', { id: 'trash', title: 'Thùng rác', page: 'trash' }] },
     { title: 'Thiết lập', icon: 'gear', items: [{ id: 'settings', title: 'Thiết lập công ty', page: 'settings' }, { id: 'backup', title: 'Sao lưu / Khôi phục', page: 'backup' }] }
   ];

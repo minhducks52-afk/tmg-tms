@@ -341,3 +341,10 @@ label.chk { display: flex; gap: 8px; align-items: center; font-size: 14px; margi
 .nav-group > button .t, .nav-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .page-head .acts { align-items: center; }
 .page-head .acts input.input { width: auto; min-width: 150px; height: 36px; }
+
+/* ---------- Depot / địa điểm ---------- */
+.dp-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 16px; align-items: start; }
+.dp { padding: 16px 18px; }
+.dp-h { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; } .dp-h b { font-size: 16px; } .dp-h small { display: block; color: var(--ink-3); margin-top: 2px; }
+.dp-r { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line-2); font-size: 13.5px; } .dp-r span { color: var(--ink-3); } .dp-r div { overflow-wrap: anywhere; }
+.dp-a { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; } .dp-a a { text-decoration: none; }

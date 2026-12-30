@@ -39,6 +39,7 @@
     cols: 'M3 4h18v16H3zM9 4v16M15 4v16', logout: 'M9 21H4V3h5M16 17l5-5-5-5M21 12H9', alert: 'M12 2L1 21h22zM12 9v5M12 17.5v.01',
     fuel: 'M4 21V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v17M3 21h12M6 8h6M14 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3',
     clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2', receipt: 'M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2zM9 7h6M9 11h6M9 15h4',
+    pin: 'M12 22s7-7 7-12a7 7 0 0 0-14 0c0 5 7 12 7 12zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
     undo: 'M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 8', inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7H2v-7z', ext: 'M14 3h7v7M21 3l-9 9M19 14v7H3V5h7'
   };
   const ic = (n, extra = '') => `<svg class="i" ${extra} viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n] || P.list}"/></svg>`;
@@ -1463,6 +1464,21 @@
       $$('.col', el).forEach(col => { col.ondragover = e => { e.preventDefault(); col.classList.add('drop'); }; col.ondragleave = () => col.classList.remove('drop'); col.ondrop = e => { e.preventDefault(); AFTER_SAVE.order(Store.update('order', e.dataTransfer.getData('id'), { status: col.dataset.st })); redraw(); }; });
     },
 
+    // Depot / địa điểm: tra nhanh link bản đồ, số điện thoại, điều kiện và giá gửi cont rỗng
+    depot(el) {
+      const st = PAGES._dp = PAGES._dp || { q: '', t: '' }, all = Store.all('location').slice().sort((a, b) => (a.type !== 'Depot') - (b.type !== 'Depot') || String(a.name).localeCompare(String(b.name), 'vi')), types = [...new Set(all.map(l => l.type).filter(Boolean))], redraw = () => PAGES.depot(el);
+      const list = () => all.filter(l => (!st.t || l.type === st.t) && (!st.q || norm([l.name, l.address, l.phone, l.empty_terms, l.note, l.contact].join(' ')).includes(norm(st.q))));
+      const row = (l, v) => v ? `<div class="dp-r"><span>${l}</span><div>${esc(v).replace(/\n/g, '<br>')}</div></div>` : '';
+      const card = l => { const tel = Store.telOf(l.phone); return `<div class="card dp" data-dp="${esc(l.id)}"><div class="dp-h"><div><b>${esc(l.name)}</b><small>${esc([l.address, l.province].filter(Boolean).join(', '))}</small></div>${chip(l.type || 'Khác', l.type === 'Depot' ? 'info' : '')}</div>${row('Điện thoại', [l.phone, l.contact].filter(Boolean).join(' · '))}${row('Giờ làm việc', l.hours)}${row('Gửi cont rỗng', l.empty_terms)}${U.num(l.price_day) ? `<div class="dp-r"><span>Giá 1 ngày</span><div><b>${U.money(l.price_day)} đ</b></div></div>` : ''}${row('Ghi chú', l.note)}<div class="dp-a"><a class="btn sm ${l.map_url ? 'primary' : ''}" href="${esc(Store.mapUrl(l))}" target="_blank" rel="noopener">${ic('pin')} ${l.map_url ? 'Google Maps' : 'Tìm trên Maps'}</a>${tel ? `<a class="btn sm" href="tel:${tel}">${ic('phone')} Gọi</a>` : ''}<button class="btn sm" data-cp="${esc(l.id)}">${ic('copy')} Sao chép</button><span style="flex:1"></span><button class="btn sm" data-ed="${esc(l.id)}">${ic('edit')} Sửa</button></div></div>`; };
+      el.innerHTML = head('Depot / địa điểm', 'Lưu link Google Maps, số điện thoại, điều kiện và giá gửi cont rỗng của từng nơi. Dùng chung với điểm lấy, hạ cont trong đơn hàng, nên tài xế bấm chỉ đường trên App là mở đúng link.', `<a class="btn" href="#/m/location">${ic('list')} Dạng bảng</a> <button class="btn primary" id="dpN">${ic('plus')} Thêm depot</button>`) + `
+        <div class="card" style="margin-bottom:16px"><div class="toolbar"><input class="input sm" id="dpQ" style="width:260px" placeholder="Tìm tên, địa chỉ, hãng tàu…" value="${esc(st.q)}"><div class="seg">${[['', 'Tất cả']].concat(types.map(t => [t, t])).map(([k, l]) => `<button data-t="${esc(k)}" class="${st.t === k ? 'on' : ''}">${esc(l)} (${k ? all.filter(x => x.type === k).length : all.length})</button>`).join('')}</div></div></div><div class="dp-g" id="dpL"></div>`;
+      const draw = () => {
+        const l = list(); $('#dpL', el).innerHTML = l.map(card).join('') || '<div class="card"><div class="empty">Chưa có địa điểm nào. Bấm "Thêm depot" để nhập.</div></div>';
+        $$('[data-ed]', el).forEach(b => b.onclick = () => openForm(M.location, Store.get('location', b.dataset.ed), redraw));
+        $$('[data-cp]', el).forEach(b => b.onclick = async () => { const x = Store.get('location', b.dataset.cp), t = [x.name, x.address, x.phone && 'ĐT: ' + x.phone, x.empty_terms && 'Gửi cont rỗng: ' + x.empty_terms, U.num(x.price_day) && 'Giá: ' + U.money(x.price_day) + ' đ/ngày', Store.mapUrl(x)].filter(Boolean).join('\n'); try { await navigator.clipboard.writeText(t); toast('Đã sao chép, dán vào Zalo'); } catch (e) { prompt('Sao chép:', t); } });
+      };
+      draw(); $('#dpQ', el).oninput = e => { st.q = e.target.value; draw(); }; $$('[data-t]', el).forEach(b => b.onclick = () => { st.t = b.dataset.t; redraw(); }); $('#dpN', el).onclick = () => openForm(M.location, null, redraw);
+    },
     // Kiểm tra thất thoát: gom mọi chỗ có thể mất tiền vào một trang, bấm là tới đúng bản ghi
     audit(el) {
       if (needPrice(el, 'Kiểm tra thất thoát')) return;

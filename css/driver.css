@@ -128,3 +128,25 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .kv span { color: var(--ink-2); }
 #toast { position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 50%; transform: translate(-50%, -10px); background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 14px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; z-index: 100; max-width: 90%; font-weight: 600; box-shadow: var(--shadow-lg); }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- Chọn nhanh, nút to cho dễ bấm ---------- */
+[hidden] { display: none !important; }
+.grid4.g3 { grid-template-columns: repeat(3, 1fr); }
+.qa { min-height: 96px; font-size: 13.5px; padding: 14px 6px 12px; justify-content: flex-start; }
+
+.f label.qa { display: flex; margin: 0; color: var(--ink); font-size: 13.5px; }
+.pick .qa { position: relative; box-shadow: var(--shadow), 0 0 0 1px var(--line) inset; }
+.pick input { position: absolute; opacity: 0; pointer-events: none; }
+.pick .qa:focus-within { box-shadow: 0 0 0 2px var(--brand) inset; }
+.btn.big { margin-top: 12px; padding: 17px; font-size: 17px; }
+.sugs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.sugs.col { flex-direction: column; }
+.sug { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 12px; min-height: 48px; padding: 10px 16px; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; text-align: left; }
+.sug.on, .sug:active { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-ink); }
+.amtrow { display: flex; gap: 8px; } .amtrow input { flex: 1; min-width: 0; } .amtrow .sug { flex: none; }
+.f .bigin { font-size: 22px; font-weight: 700; }
+.picked { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; } .picked b { font-size: 20px; } .picked .btn { width: auto; }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; margin-bottom: 14px; }
+details summary { list-style: none; display: flex; justify-content: space-between; gap: 12px; padding: 14px 0; min-height: 48px; cursor: pointer; font-size: 14px; color: var(--ink-2); } details summary::-webkit-details-marker { display: none; } details summary b { color: var(--brand-ink); flex: none; }
+.sheet form button.btn:not([type=button]):last-of-type { position: sticky; bottom: 8px; z-index: 1; font-size: 17px; padding: 17px; box-shadow: 0 6px 18px rgba(16,24,40,.22); }
+.nv { flex: none; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand-ink); }
