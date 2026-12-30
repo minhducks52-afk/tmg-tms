@@ -150,3 +150,5 @@ details { background: var(--surface); border: 1px solid var(--line); border-radi
 details summary { list-style: none; display: flex; justify-content: space-between; gap: 12px; padding: 14px 0; min-height: 48px; cursor: pointer; font-size: 14px; color: var(--ink-2); } details summary::-webkit-details-marker { display: none; } details summary b { color: var(--brand-ink); flex: none; }
 .sheet form button.btn:not([type=button]):last-of-type { position: sticky; bottom: 8px; z-index: 1; font-size: 17px; padding: 17px; box-shadow: 0 6px 18px rgba(16,24,40,.22); }
 .nv { flex: none; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand-ink); }
+.note { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; font-size: 14px; }
+[data-strip] { width: 100%; border-radius: 12px; border: 2px solid var(--brand); display: block; margin-bottom: 12px; background: #fff; }

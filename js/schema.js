@@ -61,7 +61,7 @@
     f('trip_settle', 'Quyết toán chuyến', 'text', { readonly: true, badge: true, virtual: r => { const t = Store.tripOf(r.id); return t ? t.settle || 'Chưa quyết toán' : ''; } }),
     f('note', 'Ghi chú nội bộ', 'textarea', { list: false })
   ], {
-    icon: 'order', rowActions: ['giveDriver', 'setFreight', 'setFuel', 'tripApprove', 'tripSettle'], headerActions: ['looseTrips', 'quickDriver', 'quickOrders'],
+    icon: 'order', rowActions: ['giveDriver', 'askDriver', 'setFreight', 'setFuel', 'tripApprove', 'tripSettle'], headerActions: ['looseTrips', 'quickDriver', 'quickOrders'],
     note: 'Tạo đơn nhanh → tài xế chạy → chạy xong bấm "Nhập cước". Đơn "Hoàn thành" có cước sẽ tự ghi doanh thu; phí nâng / hạ / cược tự vào mục Chi hộ. Cuối tháng vào Bảng kê → "Tạo bảng kê" → xuất Excel gửi khách.',
     sections: [
       ['Đơn hàng', ['name', 'code', 'status', 'order_no', 'seal_no', 'customer_id', 'booking', 'cont_size', 'move_type', 'vehicle_id', 'driver_id', 'trailer_no', 'goods_type', 'weight']],
@@ -74,6 +74,13 @@
     ]
   });
 
+  def('driver_task', 'Yêu cầu cho tài xế', 'Vận hành', [
+    f('code', 'Mã', 'code', { prefix: 'YC' }), f('status', 'Trạng thái', 'select', { options: ['Mới gửi', 'Đã nhận', 'Đã hạ', 'Đã lấy', 'Đã xong', 'Hủy'], def: 'Mới gửi', badge: true }),
+    f('kind', 'Yêu cầu', 'select', { options: Store.TASK_KINDS, def: Store.TASK_DROP, required: true }), f('order_id', 'Đơn hàng', 'ref', { ref: 'order', show: 'name' }),
+    refVehicle({ required: true }), refDriver(), f('location_id', 'Depot / địa điểm', 'ref', { ref: 'location' }), f('date', 'Ngày làm', 'date', { def: 'today' }), f('days', 'Gửi mấy ngày', 'num', { list: false }), f('due_date', 'Ngày lấy lại', 'date'),
+    f('content', 'Nội dung', 'textarea'), f('received_at', 'Tài xế nhận lúc', 'datetime', { readonly: true, list: false }), f('dropped_at', 'Hạ cont lúc', 'datetime', { readonly: true, list: false }), f('picked_at', 'Lấy cont lúc', 'datetime', { readonly: true, list: false }), f('done_at', 'Xong lúc', 'datetime', { readonly: true, list: false }),
+    f('drop_id', 'Lấy cont của yêu cầu', 'ref', { ref: 'driver_task', show: 'code', readonly: true, list: false })
+  ], { note: 'Gửi nhanh bằng nút "Gửi yêu cầu cho tài xế" trong đơn hàng hoặc ở mục Depot / địa điểm. Tài xế thấy ngay trên App và bấm xác nhận từng bước.' });
   def('order_customer', 'Đơn đặt hàng', 'Đơn hàng', [
     f('code', 'Mã đặt hàng', 'code', { prefix: 'DDH' }), refCustomer({ required: true }),
     f('status', 'Trạng thái', 'select', { options: ['Mới', 'Đã tiếp nhận', 'Đã tạo đơn', 'Hủy'], def: 'Mới', badge: true }),
@@ -111,7 +118,7 @@
     f('approve', 'TT phê duyệt', 'select', { options: ['Chưa phê duyệt', 'Đã phê duyệt'], def: 'Chưa phê duyệt', badge: true }),
     refVehicle({ required: true }), refDriver({ required: true }),
     f('assistant_id', 'Tài phụ', 'ref', { ref: 'driver', list: false }),
-    f('order_ids', 'Danh sách đơn hàng', 'refs', { ref: 'order', show: 'order_no' }), f('has_order', 'Gắn đơn', 'text', { readonly: true, virtual: r => (r.order_ids || []).some(i => { const o = Store.get('order', i); return o && !o._deleted; }) ? 'Có đơn' : 'Chưa gắn đơn' }),
+    f('seal_no', 'Số seal tài xế báo', 'text', { readonly: true, list: false }), f('order_ids', 'Danh sách đơn hàng', 'refs', { ref: 'order', show: 'order_no' }), f('has_order', 'Gắn đơn', 'text', { readonly: true, virtual: r => (r.order_ids || []).some(i => { const o = Store.get('order', i); return o && !o._deleted; }) ? 'Có đơn' : 'Chưa gắn đơn' }),
     f('move_type', 'Xuất / Nhập / Rỗng', 'select', { options: ['Xuất', 'Nhập', 'Rỗng', 'Nội địa'], hint: 'Xuất: lấy rỗng → kho đóng → hạ. Nhập: lấy hàng → rút hàng → trả rỗng. Để trống các điểm thì lấy theo đơn hàng' }),
     f('from_location', 'Điểm 1: lấy rỗng / lấy hàng', 'ref', { ref: 'location' }), f('stuff_place', 'Điểm 2: kho đóng / rút hàng'), f('to_location', 'Điểm 3: hạ cont / trả rỗng', 'ref', { ref: 'location' }), f('cont_no', 'Số cont tài xế báo', 'text', { list: false }),
     f('pickup_date', 'Ngày nhận hàng', 'date', { def: 'today' }), f('drop_date', 'Ngày trả hàng', 'date'),
@@ -397,7 +404,7 @@
   const MENU = [
     { id: 'dashboard', title: 'Tổng quan', icon: 'home', page: 'dashboard' },
     // Đơn hàng và chuyến xe xem chung ở mục "order". Không còn trên menu: route (mở từ đơn), order_customer, shipping_order (trùng chức năng)
-    { title: 'Vận hành', icon: 'truck', items: ['order', { id: 'cust_orders', title: 'Đơn gửi khách', page: 'custOrders' }, { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, { id: 'board', title: 'Bảng điều vận', page: 'board' }, { id: 'depot', title: 'Depot / địa điểm', page: 'depot' }, 'route_fuel', { id: 'fuel_track', title: 'Theo dõi dầu', page: 'fuelTrack' }, 'document'] },
+    { title: 'Vận hành', icon: 'truck', items: ['order', { id: 'cust_orders', title: 'Đơn gửi khách', page: 'custOrders' }, { id: 'quick_orders', title: 'Nhập nhanh container', page: 'quickOrders' }, { id: 'board', title: 'Bảng điều vận', page: 'board' }, { id: 'depot', title: 'Depot / địa điểm', page: 'depot' }, 'driver_task', 'route_fuel', { id: 'fuel_track', title: 'Theo dõi dầu', page: 'fuelTrack' }, 'document'] },
     { title: 'Doanh thu & Chi phí', icon: 'money', items: ['revenue', 'invoice', 'chi_ho', { id: 'receivable', title: 'Công nợ & thanh toán', page: 'receivable' }, 'customer_payment', 'cost_request', 'op_cost', 'payment_voucher', { id: 'import_month', title: 'Nhập bảng tổng hợp tháng (Excel)', page: 'importMonth' }] },
     { title: 'Báo cáo', icon: 'chart', items: [{ id: 'audit', title: 'Kiểm tra thất thoát', page: 'audit' }, { id: 'rpt_vehicle', title: 'Lãi lỗ theo đầu xe', page: 'rptVehicle' }, { id: 'rpt_month', title: 'Doanh thu, chi phí tháng', page: 'rptMonth' }, { id: 'rpt_cat', title: 'Chi phí theo khoản mục', page: 'rptCat' }, { id: 'rpt_trip', title: 'Lãi lỗ theo chuyến', page: 'rptTrip' }, { id: 'rpt_fuel', title: 'Dầu: định mức và thực tế', page: 'rptFuel' }, { id: 'rpt_debt', title: 'Công nợ khách hàng', page: 'rptDebt' }, { id: 'rpt_settle', title: 'Quyết toán tạm ứng tài xế', page: 'rptSettle' }, { id: 'rpt_expiry', title: 'Cảnh báo hạn giấy tờ', page: 'rptExpiry' }] },
     { title: 'Tài xế', icon: 'user', items: ['driver', 'vehicle_team', 'advance_salary', 'salary_extra', 'salary', 'contract_salary', 'incident'] },

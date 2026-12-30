@@ -822,6 +822,21 @@
   Store.orderName = o => !o ? '' : [o.name, o.order_no].filter(Boolean).join(' · ') || o.code || '';
   // Tên 3 điểm của tuyến theo loại hàng. Xuất: lấy rỗng -> kho đóng -> hạ; Nhập: lấy hàng -> rút hàng -> trả rỗng
   Store.pointNames = move => ({ 'Nhập': ['Điểm lấy hàng', 'Điểm rút hàng', 'Nơi trả rỗng'], 'Rỗng': ['Nơi lấy rỗng', '', 'Nơi hạ rỗng'], 'Nội địa': ['Điểm lấy hàng', 'Điểm dừng', 'Điểm trả hàng'] }[move] || ['Nơi lấy rỗng', 'Kho đóng hàng', 'Điểm hạ']);
+  /* ---- Yêu cầu văn phòng gửi tài xế (driver_task) ----
+     Hạ tạm depot: Mới gửi → Đã nhận → Đã hạ → Đã lấy. Loại khác: Mới gửi → Đã nhận → Đã xong */
+  Store.TASK_DROP = 'Hạ tạm depot'; Store.TASK_PICK = 'Lấy cont từ depot';
+  Store.TASK_KINDS = [Store.TASK_DROP, Store.TASK_PICK, 'Đi đóng / rút hàng', 'Yêu cầu khác'];
+  Store.TASK_END = ['Đã lấy', 'Đã xong', 'Hủy'];
+  Store.taskNext = t => t.status === 'Mới gửi' ? ['Đã nhận', 'Đã nhận yêu cầu', 'received_at'] : t.kind === Store.TASK_DROP ? (t.status === 'Đã nhận' ? ['Đã hạ', 'Đã hạ cont ở depot', 'dropped_at'] : t.status === 'Đã hạ' ? ['Đã lấy', 'Đã lấy cont ra', 'picked_at'] : null) : t.status === 'Đã nhận' ? ['Đã xong', t.kind === Store.TASK_PICK ? 'Đã lấy cont ra' : 'Đã làm xong', 'done_at'] : null;
+  const dayGap = (a, b) => Math.round((new Date(String(b).slice(0, 10)) - new Date(String(a).slice(0, 10))) / 864e5);
+  // Cont đang nằm ở depot: đã hạ mà chưa lấy (tài xế bấm "Đã lấy", hoặc yêu cầu "Lấy cont" gắn với nó đã xong)
+  Store.depotStays = function () {
+    const T = Store.all('driver_task'), today = U.today();
+    return T.filter(t => t.kind === Store.TASK_DROP && t.status === 'Đã hạ' && !T.some(p => p.kind === Store.TASK_PICK && p.drop_id === t.id && p.status === 'Đã xong')).map(t => {
+      const l = Store.get('location', t.location_id) || {}, from = String(t.dropped_at || t.date || today).slice(0, 10), days = Math.max(1, dayGap(from, today) + 1), o = Store.get('order', t.order_id) || {};
+      return { t, loc: l, order: o, from, days, due: t.due_date || '', left: t.due_date ? dayGap(today, t.due_date) : null, fee: days * U.num(l.price_day), pick: T.find(p => p.kind === Store.TASK_PICK && p.drop_id === t.id && !Store.TASK_END.includes(p.status)) };
+    }).sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9')));
+  };
   // Link chỉ đường của 1 nơi: ưu tiên link Google Maps đã lưu, không có thì tìm theo tên + địa chỉ
   Store.mapUrl = l => { const u = String((l || {}).map_url || '').trim(), x = u && !/^[a-z]+:/i.test(u) && /^[\w-]+(\.[\w-]+)+/.test(u) ? 'https://' + u : u; return /^https?:\/\//i.test(x) ? x : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([(l || {}).name, (l || {}).address, (l || {}).province].filter(Boolean).join(', ')); };
   Store.telOf = p => { const m = /\+?\d[\d .-]{6,}\d/.exec(p || ''); return m ? m[0].replace(/[^\d+]/g, '') : ''; };
